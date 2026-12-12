@@ -25,8 +25,10 @@ use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 
 use function extension_loaded;
+use function version_compare;
 
 use const SWOOLE_PROCESS;
+use const SWOOLE_VERSION;
 
 /**
  * Runs a Yii HTTP application in each Swoole worker process.
@@ -105,6 +107,12 @@ final class SwooleApplicationRunner extends ApplicationRunner
             ? new Server($this->host, $this->port, SWOOLE_PROCESS)
             : ($this->serverFactory)($this->host, $this->port);
         $server->set(['enable_coroutine' => false] + $this->settings);
+        // Older HTTP/2 implementations replace HEAD and 304 lengths with the empty body size.
+        foreach ($server->ports ?? [] as $listener) {
+            if (!empty($listener->setting['open_http2_protocol']) && version_compare(SWOOLE_VERSION, '6.3.0', '<')) {
+                throw new RuntimeException('HTTP/2 requires Swoole 6.3 or later.');
+            }
+        }
         $server->on('WorkerStart', function (Server $server): void {
             // Build services after the fork so workers do not share database connections.
             $this->worker = $this->createWorker($server);

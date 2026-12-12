@@ -50,7 +50,9 @@ final readonly class Worker
             } catch (Throwable $throwable) {
                 $response = $this->errorCatcher->process($request, new ThrowableHandler($throwable));
             }
-            $this->emitter->emit($outgoing, $response, $request->getMethod() === 'HEAD');
+            if (!$this->emitter->emit($outgoing, $response, $request->getMethod() === 'HEAD')) {
+                $response = null;
+            }
         } catch (Throwable $throwable) {
             $emissionStarted = $response !== null;
             $response = null;

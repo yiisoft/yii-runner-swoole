@@ -4,7 +4,10 @@
 
 The [PHPUnit](https://phpunit.de/) suite starts a native Swoole server on a temporary loopback port.
 It requires PHP OpenSSL, Swoole with TLS support, and an enabled `proc_open()` function.
-Run the suite from the package root.
+Run the suite with Swoole 6.2 to exercise the HTTP/2 startup guard and with Swoole 6.3 or later to exercise
+HTTP/2 over TLS. Each run skips the cases that require the other extension version.
+
+From the package root, run the following command.
 
 ```shell
 ./vendor/bin/phpunit

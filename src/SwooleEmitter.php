@@ -30,19 +30,27 @@ final readonly class SwooleEmitter
         }
     }
 
-    public function emit(Response $outgoing, ResponseInterface $response, bool $isHead = false): void
+    /** @return bool Whether Swoole accepted all writes and completed the response. */
+    public function emit(Response $outgoing, ResponseInterface $response, bool $isHead = false): bool
     {
         $status = $response->getStatusCode();
         $bodyless = $status < 200 || in_array($status, [204, 205, 304], true);
         if ($isHead || $bodyless) {
-            $this->sendHeaders($outgoing, $response);
+            if (!$this->sendHeaders($outgoing, $response)) {
+                return false;
+            }
+            // Swoole 6.2 otherwise drops the length when the client accepts compression.
+            if (!$response->hasHeader('Content-Encoding') && !$outgoing->header('Content-Encoding', '')) {
+                return false;
+            }
             // Empty values suppress Swoole's automatic Content-Length: 0.
             if ($status !== 205) {
                 $length = $status === 304 || !$bodyless ? $response->getHeaderLine('Content-Length') : '';
-                $outgoing->header('Content-Length', $length);
+                if (!$outgoing->header('Content-Length', $length)) {
+                    return false;
+                }
             }
-            $outgoing->end();
-            return;
+            return $outgoing->end();
         }
 
         // Read before committing any success headers, including cookies.
@@ -55,16 +63,17 @@ final readonly class SwooleEmitter
             throw $throwable;
         }
 
-        $this->sendHeaders($outgoing, $response);
+        if (!$this->sendHeaders($outgoing, $response)) {
+            return false;
+        }
         if (!$streaming) {
-            $outgoing->end($chunk);
-            return;
+            return $outgoing->end($chunk);
         }
 
         try {
             while ($chunk !== '') {
                 if (!$outgoing->write($chunk)) {
-                    return;
+                    return false;
                 }
                 $chunk = $this->readChunk($body);
             }
@@ -73,25 +82,32 @@ final readonly class SwooleEmitter
             $outgoing->close();
             throw $throwable;
         }
-        $outgoing->end();
+        return $outgoing->end();
     }
 
-    private function sendHeaders(Response $outgoing, ResponseInterface $response): void
+    private function sendHeaders(Response $outgoing, ResponseInterface $response): bool
     {
         $reason = $response->getReasonPhrase();
         if (strpbrk($reason, "\r\n\0") !== false) {
             $reason = '';
         }
-        $outgoing->status($response->getStatusCode(), $reason);
+        if (!$outgoing->status($response->getStatusCode(), $reason)) {
+            return false;
+        }
         foreach ($response->getHeaders() as $name => $values) {
             // Swoole selects framing based on whether we call end() or write().
             $header = strtolower($name);
             if ($header === 'transfer-encoding' || $header === 'content-length') {
                 continue;
             }
+            // Swoole 6.2 recognizes an existing encoding only when passed as a string.
+            $value = $header === 'content-encoding' ? $response->getHeaderLine($name) : $values;
             /** @psalm-suppress InvalidArgument Swoole 6 accepts an array of header values. */
-            $outgoing->header($name, $values);
+            if (!$outgoing->header($name, $value)) {
+                return false;
+            }
         }
+        return true;
     }
 
     /** @return array{string, bool} First bytes and whether more chunks should be read. */
@@ -102,11 +118,12 @@ final readonly class SwooleEmitter
         }
         if ($body->isSeekable()) {
             $body->rewind();
+            $size = $body->getSize();
+            if ($size !== null && $size <= 1_048_576) {
+                return [$body->getContents(), false];
+            }
         }
-        $size = $body->getSize();
-        if ($size !== null && $size <= 1_048_576) {
-            return [$body->getContents(), false];
-        }
+        // Pipes and sockets can report a size of zero even when they have data.
         return [$this->readChunk($body), true];
     }
 

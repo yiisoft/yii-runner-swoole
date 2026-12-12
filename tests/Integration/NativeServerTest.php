@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Yiisoft\Yii\Runner\Swoole\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Swoole\Coroutine\Http2\Client;
+use Swoole\Http2\Request;
 
 use function dirname;
 use function is_resource;
 use function strlen;
+use function Swoole\Coroutine\run;
 
 use const PHP_BINARY;
 
@@ -71,16 +75,56 @@ final class NativeServerTest extends TestCase
     #[DataProvider('bodylessResponses')]
     public function testBodylessResponsesHaveNoImplicitLength(string $target, int $status): void
     {
-        [$headers, $body] = $this->request($target);
+        [$headers, $body] = $this->request($target, "Accept-Encoding: gzip\r\n\r\n");
         self::assertStringStartsWith("HTTP/1.1 $status ", $headers);
         self::assertStringNotContainsStringIgnoringCase('Content-Length:', $headers);
         self::assertSame('', $body);
     }
 
-    public function testHeadPreservesExplicitLength(): void
+    public static function explicitLengths(): iterable
     {
-        [$headers, $body] = $this->request('HEAD /known');
-        self::assertStringContainsStringIgnoringCase('Content-Length: 5', $headers);
+        yield ['HEAD', '/known', 200];
+        yield ['GET', '/cached-known', 304];
+    }
+
+    #[DataProvider('explicitLengths')]
+    public function testPreservesExplicitLength(string $method, string $path, int $status): void
+    {
+        [$headers, $body] = $this->request("$method $path", "Accept-Encoding: gzip\r\n\r\n");
+        self::assertStringStartsWith("HTTP/1.1 $status ", $headers);
+        self::assertStringNotContainsStringIgnoringCase('Content-Encoding:', $headers);
+        self::assertContentLength(5, $headers);
+        self::assertSame('', $body);
+    }
+
+    #[RequiresPhpExtension('swoole', '>= 6.3.0')]
+    #[DataProvider('explicitLengths')]
+    public function testHttp2PreservesExplicitLength(string $method, string $path, int $status): void
+    {
+        $response = null;
+        run(static function () use ($method, $path, &$response): void {
+            $client = new Client('127.0.0.1', self::$port, true);
+            $client->set(['timeout' => 5]);
+            $client->connect();
+            $request = new Request();
+            $request->method = $method;
+            $request->path = $path;
+            $request->headers = ['host' => 'example.test', 'accept-encoding' => 'gzip'];
+            $client->send($request);
+            $response = $client->recv();
+            $client->close();
+        });
+
+        self::assertSame($status, $response->statusCode);
+        self::assertSame('5', $response->headers['content-length']);
+        self::assertSame('', (string) $response->data);
+    }
+
+    public function testHeadPreservesExistingEncoding(): void
+    {
+        [$headers, $body] = $this->request('HEAD /encoded', "Accept-Encoding: gzip\r\n\r\n");
+        self::assertMatchesRegularExpression('/^Content-Encoding: gzip\r?$/mi', $headers);
+        self::assertContentLength(123, $headers);
         self::assertSame('', $body);
     }
 
@@ -88,7 +132,7 @@ final class NativeServerTest extends TestCase
     {
         [$headers, $body] = $this->request('GET /framing');
         self::assertStringNotContainsStringIgnoringCase('Transfer-Encoding:', $headers);
-        self::assertStringContainsStringIgnoringCase('Content-Length: 5', $headers);
+        self::assertContentLength(5, $headers);
         self::assertSame('Hello', $body);
     }
 
@@ -117,6 +161,12 @@ final class NativeServerTest extends TestCase
             . 'Content-Length: ' . strlen($part) . "\r\n\r\n" . $part);
         self::assertStringStartsWith('HTTP/1.1 200 ', $headers);
         self::assertSame('invoice', $body);
+    }
+
+    private static function assertContentLength(int $expected, string $headers): void
+    {
+        preg_match_all('/^Content-Length:[ \t]*([^\r\n]*)/mi', $headers, $matches);
+        self::assertSame([(string) $expected], $matches[1]);
     }
 
     private function request(string $target, string $payload = "\r\n"): array

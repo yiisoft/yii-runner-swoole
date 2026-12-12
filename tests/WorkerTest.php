@@ -8,6 +8,7 @@ use HttpSoft\Message\Response;
 use HttpSoft\Message\StreamFactory;
 use HttpSoft\Message\UriFactory;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -16,6 +17,7 @@ use Psr\Http\Message\UriFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
+use stdClass;
 use Swoole\Http\Request;
 use Swoole\Http\Response as SwooleResponse;
 use WeakReference;
@@ -33,8 +35,6 @@ use Yiisoft\Yii\Http\Event\ApplicationShutdown;
 use Yiisoft\Yii\Http\Event\ApplicationStartup;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 use Yiisoft\Yii\Runner\Swoole\SwooleApplicationRunner;
-use stdClass;
-
 use Yiisoft\Yii\Runner\Swoole\Tests\Support\RequestConverterFactory;
 
 final class WorkerTest extends TestCase
@@ -53,6 +53,8 @@ final class WorkerTest extends TestCase
         $this->errors = $this->createMock(ThrowableResponseFactoryInterface::class);
         $this->events = $this->createMock(EventDispatcherInterface::class);
         $this->outgoing = $this->createMock(SwooleResponse::class);
+        $this->outgoing->method('status')->willReturn(true);
+        $this->outgoing->method('header')->willReturn(true);
     }
 
     public function testConcurrentRequestsAreRejected(): void
@@ -127,15 +129,8 @@ final class WorkerTest extends TestCase
     public function testCustomReasonPhrase(): void
     {
         $this->middleware->method('process')->willReturn(new Response(422, reasonPhrase: 'Invalid order'));
-        $reason = null;
-        $this->outgoing->method('status')->willReturnCallback(
-            static function (int $status, string $phrase = '') use (&$reason): bool {
-                $reason = $phrase;
-                return true;
-            },
-        );
+        $this->outgoing->expects(self::once())->method('status')->with(422, 'Invalid order');
         $this->worker()->handle($this->request(), $this->outgoing);
-        self::assertSame('Invalid order', $reason);
     }
 
     public function testApplicationErrorUsesConvertedRequest(): void
@@ -195,25 +190,39 @@ final class WorkerTest extends TestCase
         self::assertSame(1, $this->resets);
     }
 
+    public static function emissionOutcomes(): iterable
+    {
+        yield 'buffered success' => [200, 'ok', true, true];
+        yield 'bodyless success' => [204, '', true, true];
+        yield 'stream success' => [200, null, true, true];
+        yield 'buffered end failed' => [200, 'ok', true, false];
+        yield 'bodyless end failed' => [204, '', true, false];
+        yield 'stream write failed' => [200, null, false, false];
+        yield 'stream end failed' => [200, null, true, false];
+    }
+
+    #[DataProvider('emissionOutcomes')]
+    public function testAfterEmitReceivesOnlyCompletedResponses(
+        int $status,
+        ?string $content,
+        bool $write,
+        bool $end,
+    ): void {
+        $body = (new StreamFactory())->createStream($content ?? str_repeat('x', 1_048_577));
+        $response = new Response($status, [], $body);
+        $this->middleware->method('process')->willReturn($response);
+        $this->outgoing->method('write')->willReturn($write);
+        $this->outgoing->expects($write ? self::once() : self::never())->method('end')->willReturn($end);
+        $this->assertAfterEmit($end ? $response : null);
+    }
+
     public function testFailedBodyDoesNotReportSuccessToAfterEmit(): void
     {
         $body = (new StreamFactory())->createStreamFromFile('/dev/null', 'w');
         $this->middleware->method('process')->willReturn(new Response(200, [], $body));
-        $afterEmit = null;
-        $this->events->method('dispatch')->willReturnCallback(
-            static function (object $event) use (&$afterEmit): object {
-                if ($event instanceof AfterEmit) {
-                    $afterEmit = $event;
-                }
-                return $event;
-            },
-        );
         $this->outgoing->expects(self::once())->method('status')->with(500);
         $this->outgoing->expects(self::once())->method('end')->with('Internal Server Error');
-        $this->worker()->handle($this->request(), $this->outgoing);
-        self::assertInstanceOf(AfterEmit::class, $afterEmit);
-        self::assertNull($afterEmit->response);
-        self::assertSame(1, $this->resets);
+        $this->assertAfterEmit(null);
     }
 
     public function testFailedEmissionIsNotRetried(): void
@@ -266,6 +275,23 @@ final class WorkerTest extends TestCase
 
         $this->worker()->handle($this->request(), $this->outgoing);
         self::assertNull($reference->get());
+    }
+
+    private function assertAfterEmit(?Response $expected): void
+    {
+        $afterEmit = null;
+        $this->events->method('dispatch')->willReturnCallback(
+            static function (object $event) use (&$afterEmit): object {
+                if ($event instanceof AfterEmit) {
+                    $afterEmit = $event;
+                }
+                return $event;
+            },
+        );
+        $this->worker()->handle($this->request(), $this->outgoing);
+        self::assertInstanceOf(AfterEmit::class, $afterEmit);
+        self::assertSame($expected, $afterEmit->response);
+        self::assertSame(1, $this->resets);
     }
 
     private function request(string $method = 'GET'): Request

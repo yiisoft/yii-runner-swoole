@@ -10,8 +10,9 @@ use HttpSoft\Message\StreamFactory;
 use HttpSoft\Message\UploadedFileFactory;
 use HttpSoft\Message\UriFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Http\Message\ServerRequestFactoryInterface;
@@ -42,8 +43,8 @@ use Yiisoft\Yii\Http\Event\ApplicationStartup;
 use Yiisoft\Yii\Http\Event\BeforeRequest;
 use Yiisoft\Yii\Runner\Swoole\SwooleApplicationRunner;
 
-use const E_USER_WARNING;
 use const E_ALL;
+use const E_USER_WARNING;
 use const UPLOAD_ERR_NO_FILE;
 
 final class SwooleApplicationRunnerTest extends TestCase
@@ -52,6 +53,17 @@ final class SwooleApplicationRunnerTest extends TestCase
     private array $groups = [];
     private ServerRequestInterface $received;
     private mixed $bootstrapHandler;
+
+    #[RequiresPhpExtension('swoole', '< 6.3.0')]
+    public function testUnsupportedHttp2ListenerIsRejectedBeforeStartup(): void
+    {
+        $server = $this->createMock(Server::class);
+        $server->ports = [(object) ['setting' => ['open_http2_protocol' => true]]];
+        $server->expects(self::never())->method('start');
+        $runner = new SwooleApplicationRunner(__DIR__, serverFactory: static fn(): Server => $server);
+        $this->expectExceptionMessage('HTTP/2 requires Swoole 6.3 or later.');
+        $runner->run();
+    }
 
     public function testCommonParametersMergeRecursively(): void
     {

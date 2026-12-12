@@ -36,6 +36,8 @@ $middleware = new class implements MiddlewareInterface {
         return match ($request->getUri()->getPath()) {
             '/empty' => new Response(204),
             '/cached' => new Response(304),
+            '/cached-known' => new Response(304, ['Content-Length' => '5']),
+            '/encoded' => new Response(200, ['Content-Encoding' => 'gzip', 'Content-Length' => '123']),
             '/known' => new Response(200, ['Content-Length' => '5'], $streams->createStream('Hello')),
             '/framing' => new Response(200, ['Transfer-Encoding' => 'chunked'], $streams->createStream('Hello')),
             '/large' => new Response(
@@ -71,6 +73,7 @@ $runner = new SwooleApplicationRunner(
     port: 0,
     settings: [
         'worker_num' => 1,
+        'open_http2_protocol' => version_compare(SWOOLE_VERSION, '6.3.0', '>='),
         'http_parse_files' => true,
         'ssl_cert_file' => $argv[1],
         'ssl_key_file' => $argv[2],

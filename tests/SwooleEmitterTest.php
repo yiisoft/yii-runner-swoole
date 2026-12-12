@@ -7,12 +7,16 @@ namespace Yiisoft\Yii\Runner\Swoole\Tests;
 use HttpSoft\Message\Response;
 use HttpSoft\Message\StreamFactory;
 use InvalidArgumentException;
-use RuntimeException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\StreamInterface;
+use RuntimeException;
 use Swoole\Http\Response as SwooleResponse;
 use Yiisoft\Yii\Runner\Swoole\SwooleEmitter;
+
+use const STREAM_PF_UNIX;
+use const STREAM_SOCK_STREAM;
 
 final class SwooleEmitterTest extends TestCase
 {
@@ -24,7 +28,7 @@ final class SwooleEmitterTest extends TestCase
 
     public function testInvalidReasonPhraseIsOmitted(): void
     {
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::once())->method('status')->with(200, '');
         (new SwooleEmitter())->emit($outgoing, new Response(200, reasonPhrase: "OK\r\nInvalid"));
     }
@@ -40,7 +44,7 @@ final class SwooleEmitterTest extends TestCase
     #[DataProvider('bodylessStatuses')]
     public function testBodylessStatus(int $status): void
     {
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::once())->method('status')->with($status);
         $outgoing->expects(self::never())->method('write');
         $outgoing->expects(self::once())->method('end')->with(null);
@@ -62,10 +66,56 @@ final class SwooleEmitterTest extends TestCase
     public function testFramingHeaders(int $status, bool $isHead, ?string $length): void
     {
         $outgoing = $this->createMock(SwooleResponse::class);
-        $outgoing->expects($length !== null ? self::once() : self::never())
-            ->method('header')->with('Content-Length', $length);
+        $outgoing->method('status')->willReturn(true);
+        $headers = [];
+        $outgoing->method('header')->willReturnCallback(
+            static function (string $name, string|array $value) use (&$headers): bool {
+                $headers[$name] = $value;
+                return true;
+            },
+        );
         $response = new Response($status, ['content-Length' => '4', 'TRANSFER-ENCODING' => 'chunked']);
         (new SwooleEmitter())->emit($outgoing, $response, $isHead);
+        $expected = $isHead || $status !== 200 ? ['Content-Encoding' => ''] : [];
+        if ($length !== null) {
+            $expected['Content-Length'] = $length;
+        }
+        self::assertEquals($expected, $headers);
+    }
+
+    public function testRejectedHeaderStopsEmission(): void
+    {
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->method('status')->willReturn(true);
+        $outgoing->method('header')->willReturn(false);
+        $outgoing->expects(self::never())->method('end');
+        $response = new Response(200, ['X-Test' => 'example']);
+        self::assertFalse((new SwooleEmitter())->emit($outgoing, $response));
+    }
+
+    public static function framingHeaders(): iterable
+    {
+        yield ['Content-Encoding'];
+        yield ['Content-Length'];
+    }
+
+    #[DataProvider('framingHeaders')]
+    public function testRejectedFramingHeaderStopsEmission(string $rejected): void
+    {
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->method('status')->willReturn(true);
+        $outgoing->method('header')->willReturnCallback(static fn(string $name): bool => $name !== $rejected);
+        $outgoing->expects(self::never())->method('end');
+        self::assertFalse((new SwooleEmitter())->emit($outgoing, new Response(304)));
+    }
+
+    public function testRejectedStatusStopsEmission(): void
+    {
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->method('status')->willReturn(false);
+        $outgoing->expects(self::never())->method('header');
+        $outgoing->expects(self::never())->method('end');
+        self::assertFalse((new SwooleEmitter())->emit($outgoing, new Response(204)));
     }
 
     public function testUnreadableBodyFailsBeforeSendingHeaders(): void
@@ -103,7 +153,7 @@ final class SwooleEmitterTest extends TestCase
         $body->method('getSize')->willReturn(null);
         $body->method('read')
             ->willReturnOnConsecutiveCalls('first', self::throwException(new RuntimeException('Read failed')));
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::once())->method('write')->with('first')->willReturn(true);
         $outgoing->expects(self::once())->method('close');
         $outgoing->expects(self::never())->method('end');
@@ -115,7 +165,7 @@ final class SwooleEmitterTest extends TestCase
     {
         $body = (new StreamFactory())->createStream();
         $body->write('Hello');
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::once())->method('end')->with('Hello');
         (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
     }
@@ -124,10 +174,28 @@ final class SwooleEmitterTest extends TestCase
     {
         $content = str_repeat('a', 1_048_576);
         $body = (new StreamFactory())->createStream($content);
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::never())->method('write');
         $outgoing->expects(self::once())->method('end')->with($content);
         (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
+    }
+
+    public function testSocketWithReportedSizeZeroIsStreamed(): void
+    {
+        [$reader, $writer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+        fwrite($writer, 'abcd');
+        fclose($writer);
+        $body = (new StreamFactory())->createStreamFromResource($reader);
+        self::assertSame(0, $body->getSize());
+        $outgoing = $this->outgoing();
+        $chunks = [];
+        $outgoing->method('write')->willReturnCallback(static function (string $chunk) use (&$chunks): bool {
+            $chunks[] = $chunk;
+            return true;
+        });
+        $outgoing->expects(self::once())->method('end')->with(null)->willReturn(true);
+        self::assertTrue((new SwooleEmitter(2))->emit($outgoing, new Response(200, [], $body)));
+        self::assertSame(['ab', 'cd'], $chunks);
     }
 
     public function testUnsizedStreamStopsReadingOnDisconnect(): void
@@ -138,7 +206,7 @@ final class SwooleEmitterTest extends TestCase
         $body->method('eof')->willReturn(false, false, true);
         $body->expects(self::never())->method('rewind');
         $body->expects(self::once())->method('read')->with(65_536)->willReturn('chunk');
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::never())->method('end');
         $outgoing->expects(self::once())->method('write')->with('chunk')->willReturn(false);
         (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
@@ -151,7 +219,7 @@ final class SwooleEmitterTest extends TestCase
         $body->method('getSize')->willReturn(null);
         $body->method('eof')->willReturn(false, true);
         $body->expects(self::once())->method('read')->with(1)->willReturn('a');
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $outgoing->expects(self::once())->method('write')->with('a')->willReturn(true);
         (new SwooleEmitter(1))->emit($outgoing, new Response(200, [], $body));
     }
@@ -160,7 +228,7 @@ final class SwooleEmitterTest extends TestCase
     {
         $content = str_repeat('a', 1_048_577);
         $body = (new StreamFactory())->createStream($content);
-        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing = $this->outgoing();
         $received = '';
         $outgoing->expects(self::exactly(3))->method('write')->willReturnCallback(
             static function (string $chunk) use (&$received): bool {
@@ -171,5 +239,13 @@ final class SwooleEmitterTest extends TestCase
         $outgoing->expects(self::once())->method('end')->with(null);
         (new SwooleEmitter(524_288))->emit($outgoing, new Response(200, [], $body));
         self::assertSame($content, $received);
+    }
+
+    private function outgoing(): SwooleResponse&MockObject
+    {
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->method('status')->willReturn(true);
+        $outgoing->method('header')->willReturn(true);
+        return $outgoing;
     }
 }

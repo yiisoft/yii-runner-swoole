@@ -21,6 +21,8 @@ handles requests sequentially, and resets stateful services between requests.
 ## Requirements
 
 - PHP 8.2–8.5 CLI with the native Swoole 6 extension (`ext-swoole`). OpenSwoole is unsupported.
+- HTTP/2 listeners require Swoole 6.3 or later. Earlier versions overwrite the content length on
+  `HEAD` and `304` responses, so the runner rejects this configuration before startup.
 - A Yii HTTP application with PSR-17 factories for server requests, URIs, streams, and uploaded files.
 
 ## Installation
@@ -108,14 +110,17 @@ header from the parsed parameters with percent encoding. Its spelling can differ
 If you set `http_parse_cookie` to `false`, the raw header is available and Swoole leaves the cookie parameters empty.
 
 `SwooleEmitter` forwards the response status, reason phrase, and headers. It skips the body for `HEAD` requests
-and statuses that disallow a body. For streams larger than 1 MiB or of unknown size, it reads 64 KiB at a time.
+and statuses that disallow a body. It reads non-seekable streams, streams larger than 1 MiB, and
+streams of unknown size in chunks of up to 64 KiB.
 To change that size, pass `emitter: new SwooleEmitter(chunkSize: 131_072)` to the runner. Import
 `Yiisoft\Yii\Runner\Swoole\SwooleEmitter` first.
 
 Swoole handles transfer encoding and content length. The emitter preserves an explicit content length for
 HEAD and 304 responses where allowed. If the first read fails, the worker sends a generic HTTP 500 response.
 If a later read fails, the emitter closes the connection so clients can detect an incomplete response.
-When conversion, error rendering, or emission throws, the runner passes `null` to `Application::afterEmit()`.
+The emitter returns `false` if Swoole rejects the status, a header, a write, or the end of the response.
+In that case, or when conversion, error rendering, or emission throws, the runner passes `null` to
+`Application::afterEmit()`. It does not retry a partially sent response.
 
 ## Documentation
 

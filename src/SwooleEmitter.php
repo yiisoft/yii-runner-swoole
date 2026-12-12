@@ -30,7 +30,11 @@ final readonly class SwooleEmitter
         }
     }
 
-    /** @return bool Whether Swoole accepted all writes and completed the response. */
+    /**
+     * @return bool Whether Swoole completed the response. A rejected write closes the connection and returns false.
+     * @throws Throwable If reading the response body fails. The emitter attempts a 500 response before sending
+     * headers or closes the connection if streaming has started.
+     */
     public function emit(Response $outgoing, ResponseInterface $response, bool $isHead = false): bool
     {
         $completed = $this->send($outgoing, $response, $isHead);

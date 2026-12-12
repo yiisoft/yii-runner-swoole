@@ -20,7 +20,7 @@ handles requests sequentially, and resets stateful services between requests.
 
 ## Requirements
 
-- PHP 8.2–8.5 CLI with the native Swoole 6 extension (`ext-swoole`). OpenSwoole is unsupported.
+- PHP 8.2–8.5 CLI with the native Swoole 6 extension, version 6.2.0 or later (`ext-swoole`). OpenSwoole is unsupported.
 - HTTP/2 listeners require Swoole 6.3 or later. Earlier versions overwrite the content length on
   `HEAD` and `304` responses, so the runner rejects this configuration before startup.
 - A Yii HTTP application with PSR-17 factories for server requests, URIs, streams, and uploaded files.
@@ -131,10 +131,10 @@ In that case, or when conversion, error rendering, or emission throws, the runne
 
 ## Documentation
 
-- [Using Yii with Swoole](https://github.com/yiisoft/docs/blob/master/src/guide/tutorial/using-yii-with-swoole.md)
-- [Internals](docs/internals.md)
-- [Running tests](docs/internals.md#unit-testing)
-- [Contributing](.github/CONTRIBUTING.md)
+- [Manual Swoole integration without this runner](https://github.com/yiisoft/docs/blob/master/src/guide/tutorial/using-yii-with-swoole.md)
+- [Internals](https://github.com/yiisoft/yii-runner-swoole/blob/master/docs/internals.md)
+- [Running tests](https://github.com/yiisoft/yii-runner-swoole/blob/master/docs/internals.md#unit-testing)
+- [Contributing](https://github.com/yiisoft/yii-runner-swoole/blob/master/.github/CONTRIBUTING.md)
 
 If you need help or have a question, the [Yii Forum](https://forum.yiiframework.com/c/yii-3-0/63) is a good place
 for that. You may also check out other [Yii Community Resources](https://www.yiiframework.com/community).

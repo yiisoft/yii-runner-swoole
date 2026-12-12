@@ -32,7 +32,7 @@ The code is statically analyzed with [Psalm](https://psalm.dev/). To run static 
 ```
 
 Psalm checks the package at level 1. The declarations in `stubs/swoole.php` describe native types that
-PHP reflection and Psalm's built-in signatures do not fully expose. Keep them in sync with Swoole 6.
+PHP reflection and Psalm's built-in signatures do not fully expose. Keep them in sync with supported Swoole versions.
 
 ## Code style
 

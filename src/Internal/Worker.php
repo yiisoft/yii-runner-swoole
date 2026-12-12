@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Yiisoft\Yii\Runner\Swoole\Internal;
 
 use Ilex\SwoolePsr7\SwooleServerRequestConverter;
-use Psr\Http\Message\ResponseInterface;
 use Swoole\Http\Request;
 use Swoole\Http\Response;
 use Throwable;
@@ -14,10 +13,13 @@ use Yiisoft\ErrorHandler\ErrorHandler;
 use Yiisoft\ErrorHandler\Middleware\ErrorCatcher;
 use Yiisoft\Yii\Http\Application;
 use Yiisoft\Yii\Http\Handler\ThrowableHandler;
+use Yiisoft\Yii\Runner\Swoole\SwooleEmitter;
 
 use function gc_collect_cycles;
-use function in_array;
+use function http_build_query;
 use function microtime;
+
+use const PHP_QUERY_RFC3986;
 
 /**
  * @internal
@@ -30,6 +32,7 @@ final readonly class Worker
         private ErrorHandler $errorHandler,
         private StateResetter $stateResetter,
         private SwooleServerRequestConverter $requestConverter,
+        private SwooleEmitter $emitter = new SwooleEmitter(),
     ) {}
 
     public function start(): void
@@ -44,12 +47,21 @@ final readonly class Worker
             $startTime = microtime(true);
             $request = $this->requestConverter->createFromSwoole($incoming)
                 ->withAttribute('applicationStartTime', $startTime);
+            // Swoole removes the Cookie header when it parses cookies.
+            $cookies = $request->getCookieParams();
+            if ($cookies !== [] && !$request->hasHeader('Cookie')) {
+                $request = $request->withHeader(
+                    'Cookie',
+                    http_build_query($cookies, '', '; ', PHP_QUERY_RFC3986),
+                );
+            }
+
             try {
                 $response = $this->application->handle($request);
             } catch (Throwable $throwable) {
                 $response = $this->errorCatcher->process($request, new ThrowableHandler($throwable));
             }
-            $this->emit($outgoing, $response, $request->getMethod() === 'HEAD');
+            $this->emitter->emit($outgoing, $response, $request->getMethod() === 'HEAD');
         } catch (Throwable $throwable) {
             $this->errorHandler->handle($throwable);
             // Conversion or error rendering failed before emission began.
@@ -70,36 +82,5 @@ final readonly class Worker
     public function shutdown(): void
     {
         $this->application->shutdown();
-    }
-
-    private function emit(Response $outgoing, ResponseInterface $response, bool $isHead): void
-    {
-        $status = $response->getStatusCode();
-        $outgoing->status($status);
-        foreach ($response->getHeaders() as $name => $values) {
-            /** @psalm-suppress InvalidArgument Swoole 6 accepts an array of header values. */
-            $outgoing->header($name, $values);
-        }
-        if ($isHead || $status < 200 || in_array($status, [204, 205, 304], true)) {
-            $outgoing->end();
-            return;
-        }
-
-        $body = $response->getBody();
-        if ($body->isSeekable()) {
-            $body->rewind();
-        }
-        $size = $body->getSize();
-        if ($size !== null && $size <= 1_048_576) {
-            $outgoing->end($body->getContents());
-            return;
-        }
-        while (!$body->eof()) {
-            $chunk = $body->read(65_536);
-            if ($chunk === '' || !$outgoing->write($chunk)) {
-                break;
-            }
-        }
-        $outgoing->end();
     }
 }

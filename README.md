@@ -90,6 +90,17 @@ Register a `reset` callback in the DI definition of each service that stores req
 before the next request. The runner disables coroutine request handling and rejects `enable_coroutine: true`
 because overlapping requests would share the same container. Increase `worker_num` for more concurrency.
 
+## HTTP conversion
+
+Swoole normally parses cookies and removes the original `Cookie` header. The runner reconstructs the missing
+header from the parsed parameters with percent encoding. Its spelling can differ from the original header.
+If you set `http_parse_cookie` to `false`, the raw header is available and Swoole leaves the cookie parameters empty.
+
+`SwooleEmitter` forwards the response status, reason phrase, and headers. It skips the body for `HEAD` requests
+and statuses that disallow a body. For streams larger than 1 MiB or of unknown size, it reads 64 KiB at a time.
+To change that size, pass `emitter: new SwooleEmitter(chunkSize: 131_072)` to the runner. Import
+`Yiisoft\Yii\Runner\Swoole\SwooleEmitter` first.
+
 ## Documentation
 
 - [Using Yii with Swoole](https://github.com/yiisoft/docs/blob/master/src/guide/tutorial/using-yii-with-swoole.md)
@@ -97,6 +108,13 @@ because overlapping requests would share the same container. Increase `worker_nu
 
 If you need help or have a question, the [Yii Forum](https://forum.yiiframework.com/c/yii-3-0/63) is a good place
 for that. You may also check out other [Yii Community Resources](https://www.yiiframework.com/community).
+
+## Credits
+
+Thanks to [Razon Yang](https://github.com/razonyang), author of the earlier
+[Yii Swoole runner](https://github.com/razonyang/yii-runner-swoole) and
+[PSR-7 adapter for Swoole](https://github.com/razonyang/psr7-swoole). His work inspired the cookie header
+reconstruction, reason phrase handling, and separate response emitter.
 
 ## License
 

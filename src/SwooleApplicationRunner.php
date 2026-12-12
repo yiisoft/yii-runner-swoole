@@ -65,6 +65,7 @@ final class SwooleApplicationRunner extends ApplicationRunner
         private readonly string $host = '127.0.0.1',
         private readonly int $port = 9501,
         private readonly array $settings = [],
+        private readonly SwooleEmitter $emitter = new SwooleEmitter(),
     ) {
         if (!empty($settings['enable_coroutine'])) {
             throw new InvalidArgumentException('Concurrent requests cannot share a Yii worker container.');
@@ -138,6 +139,7 @@ final class SwooleApplicationRunner extends ApplicationRunner
                 $container->get(UploadedFileFactoryInterface::class),
                 $container->get(StreamFactoryInterface::class),
             ),
+            $this->emitter,
         );
     }
 

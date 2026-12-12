@@ -18,6 +18,13 @@
         "irc": "ircs://irc.libera.chat:6697/yii",
         "chat": "https://t.me/yii3en"
     },
+    "authors": [
+        {
+            "name": "Razon Yang",
+            "homepage": "https://github.com/razonyang",
+            "role": "Author of the original razonyang/yii-runner-swoole and razonyang/psr7-swoole packages"
+        }
+    ],
     "funding": [
         {
             "type": "opencollective",

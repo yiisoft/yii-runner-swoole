@@ -87,7 +87,7 @@ final class WorkerTest extends TestCase
         $worker = $this->worker();
         $request = Request::create(['parse_cookie' => true]);
         $request->parse("POST /orders?page=2 HTTP/1.1\r\nHost: localhost:9991\r\n"
-            . "Cookie: id=1\r\nContent-Length: 1\r\n\r\n0");
+            . "Cookie: id=1; token=a%3Bb\r\nContent-Length: 1\r\n\r\n0");
         $worker->handle($request, $this->outgoing);
         self::assertSame(1, $this->resets);
         $worker->handle($this->request(), $this->outgoing);
@@ -96,12 +96,43 @@ final class WorkerTest extends TestCase
         self::assertSame('http://localhost:9991/orders?page=2', (string) $requests[0]->getUri());
         self::assertSame('POST', $requests[0]->getMethod());
         self::assertSame('0', (string) $requests[0]->getBody());
-        self::assertSame(['id' => '1'], $requests[0]->getCookieParams());
+        self::assertSame(['id' => '1', 'token' => 'a;b'], $requests[0]->getCookieParams());
+        self::assertSame('id=1; token=a%3Bb', $requests[0]->getHeaderLine('Cookie'));
         self::assertSame(['page' => '2'], $requests[0]->getQueryParams());
         self::assertIsFloat($requests[0]->getAttribute('applicationStartTime'));
         self::assertSame([], $requests[1]->getCookieParams());
+        self::assertFalse($requests[1]->hasHeader('Cookie'));
         self::assertSame([], $requests[1]->getQueryParams());
         self::assertSame('', (string) $requests[1]->getBody());
+    }
+
+    public function testOriginalCookieHeaderIsPreserved(): void
+    {
+        $request = Request::create(['parse_cookie' => false]);
+        $request->parse("GET / HTTP/1.1\r\nHost: localhost\r\nCookie: token=a+b==\r\n\r\n");
+        $header = null;
+        $this->middleware->method('process')->willReturnCallback(
+            static function (ServerRequestInterface $request) use (&$header): Response {
+                $header = $request->getHeaderLine('Cookie');
+                return new Response();
+            },
+        );
+        $this->worker()->handle($request, $this->outgoing);
+        self::assertSame('token=a+b==', $header);
+    }
+
+    public function testCustomReasonPhrase(): void
+    {
+        $this->middleware->method('process')->willReturn(new Response(422, reasonPhrase: 'Invalid order'));
+        $reason = null;
+        $this->outgoing->method('status')->willReturnCallback(
+            static function (int $status, string $phrase = '') use (&$reason): bool {
+                $reason = $phrase;
+                return true;
+            },
+        );
+        $this->worker()->handle($this->request(), $this->outgoing);
+        self::assertSame('Invalid order', $reason);
     }
 
     public function testApplicationErrorUsesConvertedRequest(): void
@@ -139,21 +170,6 @@ final class WorkerTest extends TestCase
         $this->middleware->method('process')->willReturn(new Response(200, [], $body));
         $this->outgoing->expects(self::once())->method('end')->with(null);
         $this->worker()->handle($this->request('HEAD'), $this->outgoing);
-    }
-
-    public function testLargeBodyIsSentInChunks(): void
-    {
-        $content = str_repeat('a', 1_048_577);
-        $body = (new StreamFactory())->createStream($content);
-        $this->middleware->method('process')->willReturn(new Response(200, [], $body));
-        $received = '';
-        $this->outgoing->method('write')->willReturnCallback(static function (string $chunk) use (&$received): bool {
-            $received .= $chunk;
-            return true;
-        });
-        $this->outgoing->expects(self::once())->method('end')->with(null);
-        $this->worker()->handle($this->request(), $this->outgoing);
-        self::assertSame($content, $received);
     }
 
     public function testErrorRenderingFailureStillResetsState(): void

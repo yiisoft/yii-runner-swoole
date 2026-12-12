@@ -83,6 +83,21 @@ final class SwooleEmitterTest extends TestCase
         self::assertEquals($expected, $headers);
     }
 
+    public static function compressionHeaders(): iterable
+    {
+        yield ['Content-Type', 'text/plain'];
+        yield ['Content-Encoding', 'gzip'];
+    }
+
+    #[DataProvider('compressionHeaders')]
+    public function testCompressionHeadersAreSentAsStrings(string $name, string $value): void
+    {
+        $outgoing = $this->outgoing();
+        $outgoing->expects(self::once())->method('header')->with($name, $value);
+        $response = new Response(200, [$name => $value]);
+        (new SwooleEmitter())->emit($outgoing, $response);
+    }
+
     public function testRejectedHeaderStopsEmission(): void
     {
         $outgoing = $this->createMock(SwooleResponse::class);

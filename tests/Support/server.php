@@ -39,6 +39,11 @@ $middleware = new class implements MiddlewareInterface {
             '/cached-known' => new Response(304, ['Content-Length' => '5']),
             '/encoded' => new Response(200, ['Content-Encoding' => 'gzip', 'Content-Length' => '123']),
             '/known' => new Response(200, ['Content-Length' => '5'], $streams->createStream('Hello')),
+            '/compress' => new Response(
+                200,
+                ['Content-Type' => 'text/plain', 'Set-Cookie' => ['a=1', 'b=2']],
+                $streams->createStream(str_repeat('example', 1024)),
+            ),
             '/framing' => new Response(200, ['Transfer-Encoding' => 'chunked'], $streams->createStream('Hello')),
             '/large' => new Response(
                 200,
@@ -75,6 +80,7 @@ $runner = new SwooleApplicationRunner(
         'worker_num' => 1,
         'open_http2_protocol' => version_compare(SWOOLE_VERSION, '6.3.0', '>='),
         'http_parse_files' => true,
+        'http_compression_types' => ['text/plain'],
         'ssl_cert_file' => $argv[1],
         'ssl_key_file' => $argv[2],
         'max_wait_time' => 1,

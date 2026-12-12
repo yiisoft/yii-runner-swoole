@@ -128,6 +128,16 @@ final class NativeServerTest extends TestCase
         self::assertSame('', $body);
     }
 
+    public function testCompressionByContentTypePreservesMultipleCookies(): void
+    {
+        [$headers, $body] = $this->request('GET /compress', "Accept-Encoding: gzip\r\n\r\n");
+        self::assertMatchesRegularExpression('/^Content-Encoding: gzip\r?$/mi', $headers);
+        self::assertContentLength(strlen($body), $headers);
+        self::assertSame(str_repeat('example', 1024), gzdecode($body));
+        preg_match_all('/^Set-Cookie: ([^\r\n]*)/mi', $headers, $cookies);
+        self::assertSame(['a=1', 'b=2'], $cookies[1]);
+    }
+
     public function testServerControlsResponseFraming(): void
     {
         [$headers, $body] = $this->request('GET /framing');

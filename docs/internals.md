@@ -3,7 +3,7 @@
 ## Unit testing
 
 The [PHPUnit](https://phpunit.de/) suite starts a native Swoole server on a temporary loopback port.
-It requires PHP OpenSSL, Swoole with TLS support, and an enabled `proc_open()` function.
+It requires PHP OpenSSL and zlib, Swoole with TLS and gzip support, and an enabled `proc_open()` function.
 Run the suite with Swoole 6.2 to exercise the HTTP/2 startup guard and with Swoole 6.3 or later to exercise
 HTTP/2 over TLS. Each run skips the cases that require the other extension version.
 

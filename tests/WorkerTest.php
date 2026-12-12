@@ -213,6 +213,7 @@ final class WorkerTest extends TestCase
         $this->middleware->method('process')->willReturn($response);
         $this->outgoing->method('write')->willReturn($write);
         $this->outgoing->expects($write ? self::once() : self::never())->method('end')->willReturn($end);
+        $this->outgoing->expects($end ? self::never() : self::once())->method('close');
         $this->assertAfterEmit($end ? $response : null);
     }
 

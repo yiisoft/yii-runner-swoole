@@ -33,6 +33,16 @@ final readonly class SwooleEmitter
     /** @return bool Whether Swoole accepted all writes and completed the response. */
     public function emit(Response $outgoing, ResponseInterface $response, bool $isHead = false): bool
     {
+        $completed = $this->send($outgoing, $response, $isHead);
+        if (!$completed) {
+            // A full output buffer can reject a write while the client is still connected.
+            $outgoing->close();
+        }
+        return $completed;
+    }
+
+    private function send(Response $outgoing, ResponseInterface $response, bool $isHead): bool
+    {
         $status = $response->getStatusCode();
         $bodyless = $status < 200 || in_array($status, [204, 205, 304], true);
         if ($isHead || $bodyless) {
@@ -100,8 +110,11 @@ final readonly class SwooleEmitter
             if ($header === 'transfer-encoding' || $header === 'content-length') {
                 continue;
             }
-            // Swoole 6.2 recognizes an existing encoding only when passed as a string.
-            $value = $header === 'content-encoding' ? $response->getHeaderLine($name) : $values;
+            // Swoole's compression logic reads the media type and encoding as strings.
+            $value = match ($header) {
+                'content-type', 'content-encoding' => $response->getHeaderLine($name),
+                default => $values,
+            };
             /** @psalm-suppress InvalidArgument Swoole 6 accepts an array of header values. */
             if (!$outgoing->header($name, $value)) {
                 return false;

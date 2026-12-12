@@ -43,8 +43,8 @@ jobs:
           # Binary packages can resolve to a newer patch release.
           extensions: swoole-swoole/swoole-src@8cf1673587969bc3a198d202d9cba7aed4f5284f # v6.2.0
         env:
-          CFLAGS: -O0 -g0
-          CXXFLAGS: -O0 -g0
+          SWOOLE_PATH: .
+          SWOOLE_CONFIGURE_PREFIX_OPTS: CFLAGS=-O0 CXXFLAGS=-O0
       - name: Verify the minimum Swoole version
         run: test "$(php -r 'echo phpversion("swoole");')" = 6.2.0
       - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0

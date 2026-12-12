@@ -83,6 +83,18 @@ final class SwooleEmitterTest extends TestCase
         self::assertEquals($expected, $headers);
     }
 
+    public function testHeadersAfterFramingFieldsAreStillSent(): void
+    {
+        $response = new Response(200, [
+            'Content-Length' => '0',
+            'Transfer-Encoding' => 'chunked',
+            'X-Trace' => 'abc',
+        ]);
+        $outgoing = $this->outgoing();
+        $outgoing->expects(self::once())->method('header')->with('X-Trace', ['abc']);
+        (new SwooleEmitter())->emit($outgoing, $response);
+    }
+
     public function testNumericHeaderNameIsSentAsString(): void
     {
         $response = (new Response())->withHeader('123', 'value');

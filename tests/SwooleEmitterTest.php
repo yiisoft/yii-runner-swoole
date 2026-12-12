@@ -69,7 +69,7 @@ final class SwooleEmitterTest extends TestCase
     {
         $body = $this->createMock(StreamInterface::class);
         $body->method('getSize')->willReturn(null);
-        $body->method('eof')->willReturn(false, true);
+        $body->method('eof')->willReturn(false, false, true);
         $body->expects(self::never())->method('rewind');
         $body->expects(self::once())->method('read')->with(65_536)->willReturn('chunk');
         $outgoing = $this->createMock(SwooleResponse::class);

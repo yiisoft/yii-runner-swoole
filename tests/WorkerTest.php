@@ -9,7 +9,6 @@ use HttpSoft\Message\ServerRequestFactory;
 use HttpSoft\Message\StreamFactory;
 use HttpSoft\Message\UploadedFileFactory;
 use HttpSoft\Message\UriFactory;
-use Ilex\SwoolePsr7\SwooleServerRequestConverter;
 use InvalidArgumentException;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -17,10 +16,11 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\UriFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
-use Psr\Log\NullLogger;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Swoole\Http\Request;
 use Swoole\Http\Response as SwooleResponse;
+use WeakReference;
 use Yiisoft\Di\Container;
 use Yiisoft\Di\StateResetter;
 use Yiisoft\ErrorHandler\ErrorHandler;
@@ -33,8 +33,10 @@ use Yiisoft\Yii\Http\Application;
 use Yiisoft\Yii\Http\Event\AfterEmit;
 use Yiisoft\Yii\Http\Event\ApplicationShutdown;
 use Yiisoft\Yii\Http\Event\ApplicationStartup;
+use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 use Yiisoft\Yii\Runner\Swoole\SwooleApplicationRunner;
+use stdClass;
 
 final class WorkerTest extends TestCase
 {
@@ -42,10 +44,12 @@ final class WorkerTest extends TestCase
     private ThrowableResponseFactoryInterface&MockObject $errors;
     private EventDispatcherInterface&MockObject $events;
     private SwooleResponse&MockObject $outgoing;
+    private LoggerInterface&MockObject $logger;
     private int $resets = 0;
 
     protected function setUp(): void
     {
+        $this->logger = $this->createMock(LoggerInterface::class);
         $this->middleware = $this->createMock(MiddlewareInterface::class);
         $this->errors = $this->createMock(ThrowableResponseFactoryInterface::class);
         $this->events = $this->createMock(EventDispatcherInterface::class);
@@ -157,6 +161,7 @@ final class WorkerTest extends TestCase
     {
         $factory = $this->createStub(UriFactoryInterface::class);
         $factory->method('createUri')->willThrowException(new RuntimeException('Private details'));
+        $this->logger->expects(self::once())->method('error')->with('Private details');
         $this->middleware->expects(self::never())->method('process');
         $this->outgoing->expects(self::once())->method('status')->with(500);
         $this->outgoing->expects(self::once())->method('end')->with('Internal Server Error');
@@ -207,6 +212,33 @@ final class WorkerTest extends TestCase
         }
     }
 
+    public function testFailedFallbackResponseStillResetsState(): void
+    {
+        $this->middleware->method('process')->willThrowException(new RuntimeException());
+        $this->errors->method('create')->willThrowException(new RuntimeException());
+        $this->outgoing->method('end')->willThrowException(new RuntimeException('Client disconnected.'));
+        $this->expectExceptionMessage('Client disconnected.');
+        try {
+            $this->worker()->handle($this->request(), $this->outgoing);
+        } finally {
+            self::assertSame(1, $this->resets);
+        }
+    }
+
+    public function testRequestCyclesAreCollected(): void
+    {
+        $reference = null;
+        $this->middleware->method('process')->willReturnCallback(static function () use (&$reference): Response {
+            $object = new stdClass();
+            $object->cycle = $object;
+            $reference = WeakReference::create($object);
+            return new Response();
+        });
+
+        $this->worker()->handle($this->request(), $this->outgoing);
+        self::assertNull($reference->get());
+    }
+
     private function request(string $method = 'GET'): Request
     {
         $request = Request::create();
@@ -224,11 +256,11 @@ final class WorkerTest extends TestCase
                 $this->events,
             ),
             new ErrorCatcher($this->errors),
-            new ErrorHandler(new NullLogger(), new PlainTextRenderer()),
+            new ErrorHandler($this->logger, new PlainTextRenderer()),
             new StateResetter($container, [function (): void {
                 $this->resets++;
             }]),
-            new SwooleServerRequestConverter(
+            new RequestConverter(
                 new ServerRequestFactory(),
                 $uriFactory,
                 new UploadedFileFactory(),

@@ -7,7 +7,9 @@ namespace Yiisoft\Yii\Runner\Swoole\Tests;
 use HttpSoft\Message\Response;
 use HttpSoft\Message\StreamFactory;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\StreamInterface;
 use Swoole\Http\Response as SwooleResponse;
 use Yiisoft\Yii\Runner\Swoole\SwooleEmitter;
 
@@ -24,6 +26,66 @@ final class SwooleEmitterTest extends TestCase
         $outgoing = $this->createMock(SwooleResponse::class);
         $outgoing->expects(self::once())->method('status')->with(200, '');
         (new SwooleEmitter())->emit($outgoing, new Response(200, reasonPhrase: "OK\r\nInvalid"));
+    }
+
+    public static function bodylessStatuses(): iterable
+    {
+        yield [199];
+        yield [204];
+        yield [205];
+        yield [304];
+    }
+
+    #[DataProvider('bodylessStatuses')]
+    public function testBodylessStatus(int $status): void
+    {
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::never())->method('write');
+        $outgoing->expects(self::once())->method('end')->with(null);
+        $response = new Response($status, [], (new StreamFactory())->createStream('Ignored'));
+        (new SwooleEmitter())->emit($outgoing, $response);
+    }
+
+    public function testSeekableBodyIsRewoundBeforeSending(): void
+    {
+        $body = (new StreamFactory())->createStream();
+        $body->write('Hello');
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::once())->method('end')->with('Hello');
+        (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
+    }
+
+    public function testOneMegabyteIsSentInOneCall(): void
+    {
+        $content = str_repeat('a', 1_048_576);
+        $body = (new StreamFactory())->createStream($content);
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::never())->method('write');
+        $outgoing->expects(self::once())->method('end')->with($content);
+        (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
+    }
+
+    public function testUnsizedStreamStopsReadingOnDisconnect(): void
+    {
+        $body = $this->createMock(StreamInterface::class);
+        $body->method('getSize')->willReturn(null);
+        $body->method('eof')->willReturn(false, true);
+        $body->expects(self::never())->method('rewind');
+        $body->expects(self::once())->method('read')->with(65_536)->willReturn('chunk');
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::once())->method('write')->with('chunk')->willReturn(false);
+        (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
+    }
+
+    public function testSingleByteChunks(): void
+    {
+        $body = $this->createMock(StreamInterface::class);
+        $body->method('getSize')->willReturn(null);
+        $body->method('eof')->willReturn(false, true);
+        $body->expects(self::once())->method('read')->with(1)->willReturn('a');
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::once())->method('write')->with('a')->willReturn(true);
+        (new SwooleEmitter(1))->emit($outgoing, new Response(200, [], $body));
     }
 
     public function testLargeBodyIsSentInChunks(): void

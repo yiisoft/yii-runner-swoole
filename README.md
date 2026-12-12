@@ -32,12 +32,13 @@ pecl install swoole
 php --ri swoole
 ```
 
-Until the first release, add the GitHub repository to your application and install the development branch.
+Install the package with Composer.
 
 ```shell
-composer config repositories.yii-runner-swoole vcs https://github.com/yiisoft/yii-runner-swoole
-composer require yiisoft/yii-runner-swoole:dev-master
+composer require yiisoft/yii-runner-swoole
 ```
+
+If no stable version is available yet, use `composer require yiisoft/yii-runner-swoole:dev-master`.
 
 ## Usage
 
@@ -74,6 +75,9 @@ The runner listens on `127.0.0.1` port `9501` by default. To accept connections 
 set `host` to `0.0.0.0` and publish the port. The `settings` array passes options to `Swoole\Http\Server::set()`.
 The example starts four workers and asks Swoole to recycle each after about 10,000 requests.
 
+To customize server creation, pass a `serverFactory` closure that accepts the host and port and returns a new
+`Swoole\Http\Server`. The runner applies `settings`, registers its worker and request callbacks, and starts the server.
+
 ## Worker lifecycle
 
 The runner uses the standard Yii web configuration groups. After Swoole forks a worker, the runner builds
@@ -91,6 +95,10 @@ before the next request. The runner disables coroutine request handling and reje
 because overlapping requests would share the same container. Increase `worker_num` for more concurrency.
 
 ## HTTP conversion
+
+The request URI uses the client’s `Host` header, including its port. If the header is absent, the runner uses
+the listening address and port. Uploaded files are available as PSR-7 streams. Move files you need to keep
+before the request ends, while Swoole’s temporary files still exist.
 
 Swoole normally parses cookies and removes the original `Cookie` header. The runner reconstructs the missing
 header from the parsed parameters with percent encoding. Its spelling can differ from the original header.

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Yiisoft\Yii\Runner\Swoole\Internal;
 
-use Ilex\SwoolePsr7\SwooleServerRequestConverter;
 use Swoole\Http\Request;
 use Swoole\Http\Response;
 use Throwable;
@@ -16,10 +15,7 @@ use Yiisoft\Yii\Http\Handler\ThrowableHandler;
 use Yiisoft\Yii\Runner\Swoole\SwooleEmitter;
 
 use function gc_collect_cycles;
-use function http_build_query;
 use function microtime;
-
-use const PHP_QUERY_RFC3986;
 
 /**
  * @internal
@@ -31,7 +27,7 @@ final readonly class Worker
         private ErrorCatcher $errorCatcher,
         private ErrorHandler $errorHandler,
         private StateResetter $stateResetter,
-        private SwooleServerRequestConverter $requestConverter,
+        private RequestConverter $requestConverter,
         private SwooleEmitter $emitter = new SwooleEmitter(),
     ) {}
 
@@ -45,17 +41,8 @@ final readonly class Worker
         $response = null;
         try {
             $startTime = microtime(true);
-            $request = $this->requestConverter->createFromSwoole($incoming)
+            $request = $this->requestConverter->convert($incoming)
                 ->withAttribute('applicationStartTime', $startTime);
-            // Swoole removes the Cookie header when it parses cookies.
-            $cookies = $request->getCookieParams();
-            if ($cookies !== [] && !$request->hasHeader('Cookie')) {
-                $request = $request->withHeader(
-                    'Cookie',
-                    http_build_query($cookies, '', '; ', PHP_QUERY_RFC3986),
-                );
-            }
-
             try {
                 $response = $this->application->handle($request);
             } catch (Throwable $throwable) {

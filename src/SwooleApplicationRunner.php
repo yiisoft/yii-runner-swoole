@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Yiisoft\Yii\Runner\Swoole;
 
-use Ilex\SwoolePsr7\SwooleServerRequestConverter;
+use Closure;
 use InvalidArgumentException;
 use Psr\Http\Message\ServerRequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
@@ -21,6 +21,7 @@ use Yiisoft\ErrorHandler\Middleware\ErrorCatcher;
 use Yiisoft\ErrorHandler\Renderer\PlainTextRenderer;
 use Yiisoft\Yii\Http\Application;
 use Yiisoft\Yii\Runner\ApplicationRunner;
+use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 
 use function extension_loaded;
@@ -41,6 +42,7 @@ final class SwooleApplicationRunner extends ApplicationRunner
      * @param list<string> $nestedEventsGroups Groups to merge recursively in reverse order into the web events.
      * @param list<object> $configModifiers Additional configuration modifiers.
      * @param ErrorHandler|null $temporaryErrorHandler Handles errors while the worker builds its container.
+     * @param (Closure(string, int): Server)|null $serverFactory Creates a server for the given host and port.
      * @param array<string, mixed> $settings Options for {@see Server::set()}. Workers handle requests sequentially.
      */
     public function __construct(
@@ -66,6 +68,7 @@ final class SwooleApplicationRunner extends ApplicationRunner
         private readonly int $port = 9501,
         private readonly array $settings = [],
         private readonly SwooleEmitter $emitter = new SwooleEmitter(),
+        private readonly ?Closure $serverFactory = null,
     ) {
         if (!empty($settings['enable_coroutine'])) {
             throw new InvalidArgumentException('Concurrent requests cannot share a Yii worker container.');
@@ -98,7 +101,9 @@ final class SwooleApplicationRunner extends ApplicationRunner
             throw new RuntimeException('The Swoole extension is required.');
         }
 
-        $server = new Server($this->host, $this->port, SWOOLE_PROCESS);
+        $server = $this->serverFactory === null
+            ? new Server($this->host, $this->port, SWOOLE_PROCESS)
+            : ($this->serverFactory)($this->host, $this->port);
         $server->set(['enable_coroutine' => false] + $this->settings);
         $server->on('WorkerStart', function (): void {
             // Build services after the fork so workers do not share database connections.
@@ -133,7 +138,7 @@ final class SwooleApplicationRunner extends ApplicationRunner
             $container->get(ErrorCatcher::class),
             $errorHandler,
             $container->get(StateResetter::class),
-            new SwooleServerRequestConverter(
+            new RequestConverter(
                 $container->get(ServerRequestFactoryInterface::class),
                 $container->get(UriFactoryInterface::class),
                 $container->get(UploadedFileFactoryInterface::class),

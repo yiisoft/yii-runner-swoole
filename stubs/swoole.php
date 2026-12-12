@@ -12,7 +12,9 @@ class Request
     /**
      * @var array{
      *     request_method: string, request_uri: string, server_protocol: string,
-     *     server_addr: string, server_port: int, query_string?: string, https?: string, ...
+     *     server_addr?: string, server_port?: int, query_string?: string, https?: string,
+     *     path_info?: string, request_time?: int, request_time_float?: float, master_time?: int,
+     *     remote_addr?: string, remote_port?: int, server_software?: string,
      * }
      */
     public array $server;
@@ -47,7 +49,7 @@ namespace Swoole\Server;
 
 class Port
 {
-    public int $port;
+    public string $host;
     public bool $ssl;
 
     /** @var array<string, mixed>|null */

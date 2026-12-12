@@ -15,7 +15,6 @@ use Swoole\Http\Request;
 
 use function array_change_key_case;
 use function http_build_query;
-use function in_array;
 use function is_array;
 use function is_int;
 use function str_contains;
@@ -33,13 +32,11 @@ use const UPLOAD_ERR_OK;
  */
 final readonly class RequestConverter
 {
-    /** @param list<int> $securePorts */
     public function __construct(
         private ServerRequestFactoryInterface $requestFactory,
         private UriFactoryInterface $uriFactory,
         private UploadedFileFactoryInterface $uploadedFileFactory,
         private StreamFactoryInterface $streamFactory,
-        private array $securePorts,
         private bool $parseFiles,
     ) {}
 
@@ -47,12 +44,12 @@ final readonly class RequestConverter
     {
         $server = $incoming->server;
         $headers = $incoming->header ?? [];
-        if (isset($server['server_port']) && in_array($server['server_port'], $this->securePorts, true)) {
-            $server['https'] = 'on';
-        }
         $scheme = isset($server['https']) && $server['https'] !== 'off' ? 'https' : 'http';
         $authority = $headers['host'] ?? null;
         if ($authority === null) {
+            if (!isset($server['server_addr'], $server['server_port'])) {
+                throw new InvalidArgumentException('Missing Host header and listener address.');
+            }
             $address = $server['server_addr'];
             $authority = (str_contains($address, ':') ? "[$address]" : $address) . ':' . $server['server_port'];
         } elseif (strpbrk($authority, "@/\\?# \t\r\n") !== false) {
@@ -61,7 +58,7 @@ final readonly class RequestConverter
 
         $uri = $this->uriFactory->createUri("$scheme://$authority")
             ->withPath($server['request_uri'])
-            ->withQuery((string) ($server['query_string'] ?? ''));
+            ->withQuery($server['query_string'] ?? '');
         $request = $this->requestFactory->createServerRequest(
             $server['request_method'],
             $uri,

@@ -43,6 +43,13 @@ final class ServerFactoryTest extends TestCase
     {
         $server = (new ServerFactory('6.3.0'))->create('127.0.0.1', 0, ['open_http2_protocol' => true], null);
         self::assertTrue($server->ports[0]->setting['open_http2_protocol']);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testCoroutinesAreDisabledEvenWhenRequested(): void
+    {
+        $server = (new ServerFactory('6.3.0'))->create('127.0.0.1', 0, ['enable_coroutine' => true], null);
         self::assertFalse($server->setting['enable_coroutine']);
     }
 }

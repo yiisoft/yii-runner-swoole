@@ -15,6 +15,7 @@ use RuntimeException;
 use Swoole\Http\Request;
 use Swoole\Http\Response;
 use Swoole\Http\Server;
+use Swoole\Server\Port;
 use Yiisoft\Di\StateResetter;
 use Yiisoft\ErrorHandler\ErrorHandler;
 use Yiisoft\ErrorHandler\Middleware\ErrorCatcher;
@@ -25,6 +26,7 @@ use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
 use Yiisoft\Yii\Runner\Swoole\Internal\ServerFactory;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 
+use function in_array;
 use function phpversion;
 
 /**
@@ -106,17 +108,36 @@ final class SwooleApplicationRunner extends ApplicationRunner
             $this->worker = $this->createWorker($server);
             $this->worker->start();
         });
-        $server->on('Request', function (Request $request, Response $response): void {
-            if ($this->worker === null) {
-                throw new RuntimeException('Cannot handle a request outside the worker lifecycle.');
+        // Plain and TLS listeners can share a port number on different addresses.
+        foreach ($server->ports ?? [] as $index => $listener) {
+            if ($index === 0 || $listener->getCallback('Request') === null) {
+                $this->registerRequestHandler($listener);
             }
-            $this->worker->handle($request, $response);
-        });
+        }
         $server->on('WorkerStop', function (): void {
             $this->worker?->shutdown();
             $this->worker = null;
         });
         $server->start();
+    }
+
+    private function registerRequestHandler(Port $listener): void
+    {
+        $secure = $listener->ssl;
+        // Swoole can report 127.0.0.1 for any loopback connection.
+        $address = in_array($listener->host, ['0.0.0.0', '::'], true) ? null : $listener->host;
+        $listener->on('Request', function (Request $request, Response $response) use ($secure, $address): void {
+            if ($this->worker === null) {
+                throw new RuntimeException('Cannot handle a request outside the worker lifecycle.');
+            }
+            if ($address !== null) {
+                $request->server['server_addr'] = $address;
+            }
+            if ($secure) {
+                $request->server['https'] = 'on';
+            }
+            $this->worker->handle($request, $response);
+        });
     }
 
     private function createWorker(Server $server): Worker
@@ -130,13 +151,6 @@ final class SwooleApplicationRunner extends ApplicationRunner
         $this->registerErrorHandler($errorHandler);
         $this->runBootstrap();
         $this->checkEvents();
-
-        $securePorts = [];
-        foreach ($server->ports ?? [] as $listener) {
-            if ($listener->ssl) {
-                $securePorts[] = $listener->port;
-            }
-        }
 
         /** @var Application $application */
         $application = $container->get(Application::class);
@@ -163,7 +177,6 @@ final class SwooleApplicationRunner extends ApplicationRunner
                 $uriFactory,
                 $uploadedFileFactory,
                 $streamFactory,
-                $securePorts,
                 (bool) ($server->setting['http_parse_files'] ?? false),
             ),
             $this->emitter,

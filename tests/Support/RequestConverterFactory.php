@@ -15,7 +15,6 @@ final class RequestConverterFactory
 {
     public static function create(
         UriFactoryInterface $uriFactory = new UriFactory(),
-        array $securePorts = [],
         bool $parseFiles = false,
     ): RequestConverter {
         return new RequestConverter(
@@ -23,7 +22,6 @@ final class RequestConverterFactory
             $uriFactory,
             new UploadedFileFactory(),
             new StreamFactory(),
-            $securePorts,
             $parseFiles,
         );
     }

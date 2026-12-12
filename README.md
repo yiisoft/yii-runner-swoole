@@ -79,6 +79,8 @@ The example starts four workers and asks Swoole to recycle each after about 10,0
 
 To customize server creation, pass a `serverFactory` closure that accepts the host and port and returns a new
 `Swoole\Http\Server`. The runner applies `settings`, registers its worker and request callbacks, and starts the server.
+Secondary listeners with their own `Request` callbacks keep them. The runner handles requests on the other
+listeners and determines HTTPS from the listener that accepted the connection.
 
 ## Worker lifecycle
 
@@ -99,8 +101,12 @@ because overlapping requests would share the same container. Increase `worker_nu
 ## HTTP conversion
 
 The request URI uses the client’s `Host` header, including its port. If the header is absent, the runner uses
-the listening address and port. Requests on a TLS listener use HTTPS. Behind a reverse proxy, configure
-trusted proxy middleware to interpret forwarded headers.
+the listening address and port. For wildcard listeners (`0.0.0.0` or `::`), the runner uses Swoole’s `server_addr`.
+Swoole can report `127.0.0.1` for other IPv4 loopback addresses. Bind to a specific address if you need to
+distinguish them for requests without a `Host` header.
+
+Requests on a TLS listener use HTTPS. Behind a reverse proxy, configure trusted proxy middleware to interpret
+forwarded headers.
 
 Uploaded files are available as PSR-7 streams. Nested fields retain their names and indexes with either value of
 `http_parse_files`. Move files you need to keep before the request ends, while Swoole’s temporary files still exist.

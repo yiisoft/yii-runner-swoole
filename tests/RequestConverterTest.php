@@ -48,16 +48,19 @@ final class RequestConverterTest extends TestCase
         self::assertSame('https://[::1]:8443/a%20b?q=x%2By', (string) $request->getUri());
     }
 
-    public function testListenerSchemeIgnoresClientHeaders(): void
+    public function testForwardedProtoCannotEnableHttps(): void
     {
-        $converter = RequestConverterFactory::create(securePorts: [9443]);
         $incoming = $this->request('example.test:9443');
         $incoming->header['x-forwarded-proto'] = 'https';
-        self::assertSame('http', $converter->convert($incoming)->getUri()->getScheme());
+        self::assertSame('http', $this->converter->convert($incoming)->getUri()->getScheme());
+    }
 
-        $incoming->server['server_port'] = 9443;
+    public function testForwardedProtoCannotDisableHttps(): void
+    {
+        $incoming = $this->request('example.test:9443');
+        $incoming->server['https'] = 'on';
         $incoming->header['x-forwarded-proto'] = 'http';
-        $request = $converter->convert($incoming);
+        $request = $this->converter->convert($incoming);
         self::assertSame('https', $request->getUri()->getScheme());
         self::assertSame('on', $request->getServerParams()['HTTPS']);
     }
@@ -86,6 +89,16 @@ final class RequestConverterTest extends TestCase
         $incoming = $this->request('unused');
         $incoming->header = [];
         self::assertSame('127.0.0.1:9501', $this->converter->convert($incoming)->getUri()->getAuthority());
+    }
+
+    public function testMissingHostAndListenerAreRejected(): void
+    {
+        $incoming = Request::create();
+        $incoming->parse("GET / HTTP/1.0\r\n\r\n");
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Missing Host header and listener address.');
+        $this->converter->convert($incoming);
     }
 
     public function testUploadedStreamContainsFileBytes(): void

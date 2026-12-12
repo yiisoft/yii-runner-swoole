@@ -26,6 +26,7 @@ use Swoole\Exception as SwooleException;
 use Swoole\Http\Request;
 use Swoole\Http\Response as SwooleResponse;
 use Swoole\Http\Server;
+use Swoole\Server\Port;
 use Yiisoft\Config\ConfigInterface;
 use Yiisoft\Di\Container;
 use Yiisoft\Di\ContainerConfig;
@@ -162,12 +163,11 @@ final class SwooleApplicationRunnerTest extends TestCase
     #[DataProvider('workerModes')]
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function testListenerAndUploadSettings(bool $enabled): void
+    public function testUploadSettings(bool $enabled): void
     {
         $callbacks = $this->runServer(settings: $enabled ? ['http_parse_files' => true] : []);
         $request = Request::create();
         $request->parse("POST / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        $request->server['server_port'] = $enabled ? 9443 : 9501;
         $file = ['tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0, 'name' => '', 'type' => ''];
         $request->files = [
             'docs' => $enabled
@@ -176,8 +176,42 @@ final class SwooleApplicationRunnerTest extends TestCase
         ];
         $callbacks['Request']($request, $this->createStub(SwooleResponse::class));
 
-        self::assertSame($enabled ? 'https' : 'http', $this->received->getUri()->getScheme());
         self::assertSame(UPLOAD_ERR_NO_FILE, $this->received->getUploadedFiles()['docs']['error']->getError());
+    }
+
+    public static function listeners(): iterable
+    {
+        yield 'plain' => ['Request', 'http://127.0.0.2:9501/', null];
+        yield 'secure' => ['SecureRequest', 'https://127.0.0.1:9501/', 'on'];
+        yield 'IPv6 wildcard' => ['Ipv6Request', 'http://[::1]:9501/', null];
+        yield 'wildcard' => ['WildcardRequest', 'http://127.0.0.1:9501/', null];
+    }
+
+    #[DataProvider('listeners')]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testListenerDeterminesRequestUri(string $callback, string $uri, ?string $https): void
+    {
+        $callbacks = $this->runServer();
+        $request = Request::create();
+        $request->parse("GET / HTTP/1.0\r\n\r\n");
+        $request->server['server_port'] = 9501;
+        $request->server['server_addr'] = $callback === 'Ipv6Request' ? '::1' : '127.0.0.1';
+        $callbacks[$callback]($request, $this->createStub(SwooleResponse::class));
+
+        self::assertSame($uri, (string) $this->received->getUri());
+        self::assertSame($https, $this->received->getServerParams()['HTTPS'] ?? null);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testSecondaryListenerKeepsItsOwnRequestHandler(): void
+    {
+        $listener = $this->createMock(Port::class);
+        $listener->method('getCallback')->with('Request')->willReturn(static function (): void {});
+        $listener->expects(self::never())->method('on');
+
+        $this->runServer(customListener: $listener);
     }
 
     private function runServer(
@@ -185,6 +219,7 @@ final class SwooleApplicationRunnerTest extends TestCase
         ?ErrorHandler $temporary = null,
         ?ErrorHandler $errorHandler = null,
         array $settings = [],
+        ?Port $customListener = null,
     ): array {
         $dispatcher = $this->createStub(EventDispatcherInterface::class);
         $dispatcher->method('dispatch')->willReturnCallback(function (object $event): object {
@@ -228,12 +263,33 @@ final class SwooleApplicationRunnerTest extends TestCase
 
         $server = $this->createMock(Server::class);
         $server->setting = $settings;
-        $server->ports = [
-            (object) ['port' => 9501, 'ssl' => false],
-            (object) ['port' => 9443, 'ssl' => true],
-        ];
         $server->expects(self::once())->method('set')->with(['enable_coroutine' => false, 'worker_num' => 2]);
         $callbacks = [];
+        $listeners = [];
+        $hosts = [
+            'Request' => '127.0.0.2',
+            'SecureRequest' => '127.0.0.1',
+            'WildcardRequest' => '0.0.0.0',
+            'Ipv6Request' => '::',
+        ];
+        foreach ($hosts as $name => $host) {
+            $listener = $this->createMock(Port::class);
+            $listener->port = 9501;
+            $listener->host = $host;
+            $listener->ssl = $name === 'SecureRequest';
+            $listeners[] = $listener;
+            $listener->method('getCallback')->willReturn($name === 'Request' ? static function (): void {} : null);
+            $listener->expects(self::once())->method('on')->with('Request')->willReturnCallback(
+                static function (string $event, callable $callback) use (&$callbacks, $name): bool {
+                    $callbacks[$name] = $callback;
+                    return true;
+                },
+            );
+        }
+        if ($customListener !== null) {
+            $listeners[] = $customListener;
+        }
+        $server->ports = $listeners;
         $server->method('on')->willReturnCallback(
             static function (string $event, callable $callback) use (&$callbacks): bool {
                 $callbacks[$event] = $callback;

@@ -31,10 +31,21 @@ jobs:
         ['8.2', '8.3', '8.4', '8.5']
 
   minimum-swoole:
-    uses: yiisoft/actions/.github/workflows/phpunit.yml@master
-    secrets:
-      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-    with:
-      extensions: swoole-6.2.0
-      os: '["ubuntu-latest"]'
-      php: '["8.2"]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.2'
+          coverage: none
+          # Binary packages can resolve to a newer patch release.
+          extensions: swoole-swoole/swoole-src@8cf1673587969bc3a198d202d9cba7aed4f5284f # v6.2.0
+        env:
+          CFLAGS: -O0 -g0
+          CXXFLAGS: -O0 -g0
+      - name: Verify the minimum Swoole version
+        run: test "$(php -r 'echo phpversion("swoole");')" = 6.2.0
+      - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
+      - run: vendor/bin/phpunit

@@ -14,7 +14,6 @@ use Psr\Http\Message\UriFactoryInterface;
 use Swoole\Http\Request;
 
 use function array_change_key_case;
-use function array_map;
 use function http_build_query;
 use function in_array;
 use function is_array;
@@ -46,14 +45,7 @@ final readonly class RequestConverter
 
     public function convert(Request $incoming): ServerRequestInterface
     {
-        /**
-         * @var array{
-         *     request_method: string, request_uri: string, server_protocol: string,
-         *     server_addr: string, server_port: int, query_string?: string, https?: string, ...
-         * } $server
-         */
         $server = $incoming->server;
-        /** @var array<string, string> $headers */
         $headers = $incoming->header ?? [];
         if (isset($server['server_port']) && in_array($server['server_port'], $this->securePorts, true)) {
             $server['https'] = 'on';
@@ -69,21 +61,20 @@ final readonly class RequestConverter
 
         $uri = $this->uriFactory->createUri("$scheme://$authority")
             ->withPath($server['request_uri'])
-            ->withQuery($server['query_string'] ?? '');
+            ->withQuery((string) ($server['query_string'] ?? ''));
         $request = $this->requestFactory->createServerRequest(
             $server['request_method'],
             $uri,
             array_change_key_case($server, CASE_UPPER),
         );
 
-        // Swoole removes the Cookie header when it parses cookies.
-        /** @var array $cookies */
+        // Some Swoole versions remove the Cookie header when parsing cookies.
         $cookies = $incoming->cookie ?? [];
         if ($cookies !== [] && !isset($headers['cookie'])) {
             $headers['cookie'] = http_build_query($cookies, '', '; ', PHP_QUERY_RFC3986);
         }
         foreach ($headers as $name => $value) {
-            $request = $request->withHeader($name, $value);
+            $request = $request->withHeader((string) $name, $value);
         }
 
         return $request
@@ -106,13 +97,17 @@ final readonly class RequestConverter
             // With http_parse_files, Swoole groups nested uploads by attribute like PHP's $_FILES.
             if ($this->parseFiles && is_array($file['error'] ?? null)) {
                 $records = [];
-                foreach ($file['error'] as $index => $error) {
-                    $records[$index] = array_map(static fn(array $column): mixed => $column[$index], $file);
+                /** @var array<string, array<array-key, string|int|array>> $file */
+                foreach ($file as $attribute => $column) {
+                    foreach ($column as $index => $value) {
+                        $records[$index][$attribute] = $value;
+                    }
                 }
                 $uploads[$key] = $this->convertFiles($records);
                 continue;
             }
             if (!is_int($file['error'] ?? null)) {
+                /** @var array<array-key, array> $file */
                 $uploads[$key] = $this->convertFiles($file);
                 continue;
             }

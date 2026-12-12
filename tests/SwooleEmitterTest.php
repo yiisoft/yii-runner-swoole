@@ -83,6 +83,14 @@ final class SwooleEmitterTest extends TestCase
         self::assertEquals($expected, $headers);
     }
 
+    public function testNumericHeaderNameIsSentAsString(): void
+    {
+        $response = (new Response())->withHeader('123', 'value');
+        $outgoing = $this->outgoing();
+        $outgoing->expects(self::once())->method('header')->with('123', ['value']);
+        (new SwooleEmitter())->emit($outgoing, $response);
+    }
+
     public static function compressionHeaders(): iterable
     {
         yield ['Content-Type', 'text/plain'];

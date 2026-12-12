@@ -11,7 +11,6 @@ use HttpSoft\Message\UploadedFileFactory;
 use HttpSoft\Message\UriFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -23,6 +22,7 @@ use Psr\Http\Message\UriFactoryInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Log\NullLogger;
 use RuntimeException;
+use Swoole\Exception as SwooleException;
 use Swoole\Http\Request;
 use Swoole\Http\Response as SwooleResponse;
 use Swoole\Http\Server;
@@ -54,15 +54,21 @@ final class SwooleApplicationRunnerTest extends TestCase
     private ServerRequestInterface $received;
     private mixed $bootstrapHandler;
 
-    #[RequiresPhpExtension('swoole', '< 6.3.0')]
-    public function testUnsupportedHttp2ListenerIsRejectedBeforeStartup(): void
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testDefaultServerReportsOccupiedPort(): void
     {
-        $server = $this->createMock(Server::class);
-        $server->ports = [(object) ['setting' => ['open_http2_protocol' => true]]];
-        $server->expects(self::never())->method('start');
-        $runner = new SwooleApplicationRunner(__DIR__, serverFactory: static fn(): Server => $server);
-        $this->expectExceptionMessage('HTTP/2 requires Swoole 6.3 or later.');
-        $runner->run();
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        $address = stream_socket_get_name($socket, false);
+        [, $port] = explode(':', $address);
+
+        try {
+            $this->expectException(SwooleException::class);
+            $this->expectExceptionMessage($address);
+            (new SwooleApplicationRunner(__DIR__, port: (int) $port))->run();
+        } finally {
+            fclose($socket);
+        }
     }
 
     public function testCommonParametersMergeRecursively(): void
@@ -75,6 +81,28 @@ final class SwooleApplicationRunnerTest extends TestCase
     {
         $runner = new SwooleApplicationRunner(__DIR__ . '/Support', configMergePlanFile: 'plan.php');
         self::assertSame(['items' => ['second', 'first']], $runner->getConfig()->get('events'));
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRepeatedWorkerStopShutsDownOnlyOnce(): void
+    {
+        $callbacks = $this->runServer();
+        $callbacks['WorkerStop']();
+        $callbacks['WorkerStop']();
+        self::assertSame(1, array_count_values($this->events)[ApplicationShutdown::class]);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testStoppedWorkerCannotHandleRequests(): void
+    {
+        $callbacks = $this->runServer();
+        $callbacks['WorkerStop']();
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Cannot handle a request outside the worker lifecycle.');
+        $callbacks['Request'](Request::create(), $this->createStub(SwooleResponse::class));
     }
 
     public static function workerModes(): iterable

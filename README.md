@@ -105,7 +105,7 @@ trusted proxy middleware to interpret forwarded headers.
 Uploaded files are available as PSR-7 streams. Nested fields retain their names and indexes with either value of
 `http_parse_files`. Move files you need to keep before the request ends, while Swoole’s temporary files still exist.
 
-Swoole normally parses cookies and removes the original `Cookie` header. The runner reconstructs the missing
+Swoole normally parses cookies. If it removes the original `Cookie` header, the runner reconstructs the
 header from the parsed parameters with percent encoding. Its spelling can differ from the original header.
 If you set `http_parse_cookie` to `false`, the raw header is available and Swoole leaves the cookie parameters empty.
 

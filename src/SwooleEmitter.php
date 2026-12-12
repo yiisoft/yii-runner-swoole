@@ -106,6 +106,7 @@ final readonly class SwooleEmitter
         }
         foreach ($response->getHeaders() as $name => $values) {
             // Swoole selects framing based on whether we call end() or write().
+            $name = (string) $name;
             $header = strtolower($name);
             if ($header === 'transfer-encoding' || $header === 'content-length') {
                 continue;
@@ -115,7 +116,6 @@ final readonly class SwooleEmitter
                 'content-type', 'content-encoding' => $response->getHeaderLine($name),
                 default => $values,
             };
-            /** @psalm-suppress InvalidArgument Swoole 6 accepts an array of header values. */
             if (!$outgoing->header($name, $value)) {
                 return false;
             }

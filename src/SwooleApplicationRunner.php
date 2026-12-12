@@ -22,21 +22,17 @@ use Yiisoft\ErrorHandler\Renderer\PlainTextRenderer;
 use Yiisoft\Yii\Http\Application;
 use Yiisoft\Yii\Runner\ApplicationRunner;
 use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
+use Yiisoft\Yii\Runner\Swoole\Internal\ServerFactory;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 
-use function extension_loaded;
-use function version_compare;
-
-use const SWOOLE_PROCESS;
-use const SWOOLE_VERSION;
+use function phpversion;
 
 /**
  * Runs a Yii HTTP application in each Swoole worker process.
  */
 final class SwooleApplicationRunner extends ApplicationRunner
 {
-    /** @psalm-suppress PropertyNotSetInConstructor Initialized after Swoole forks the worker. */
-    private Worker $worker;
+    private ?Worker $worker = null;
 
     /**
      * @param string $rootPath Absolute path to the project root.
@@ -99,32 +95,26 @@ final class SwooleApplicationRunner extends ApplicationRunner
 
     public function run(): void
     {
-        if (!extension_loaded('swoole')) {
-            throw new RuntimeException('The Swoole extension is required.');
-        }
-
-        $server = $this->serverFactory === null
-            ? new Server($this->host, $this->port, SWOOLE_PROCESS)
-            : ($this->serverFactory)($this->host, $this->port);
-        $server->set(['enable_coroutine' => false] + $this->settings);
-        // Older HTTP/2 implementations replace HEAD and 304 lengths with the empty body size.
-        foreach ($server->ports ?? [] as $listener) {
-            if (!empty($listener->setting['open_http2_protocol']) && version_compare(SWOOLE_VERSION, '6.3.0', '<')) {
-                throw new RuntimeException('HTTP/2 requires Swoole 6.3 or later.');
-            }
-        }
+        $server = (new ServerFactory(phpversion('swoole')))->create(
+            $this->host,
+            $this->port,
+            $this->settings,
+            $this->serverFactory,
+        );
         $server->on('WorkerStart', function (Server $server): void {
             // Build services after the fork so workers do not share database connections.
             $this->worker = $this->createWorker($server);
             $this->worker->start();
         });
         $server->on('Request', function (Request $request, Response $response): void {
+            if ($this->worker === null) {
+                throw new RuntimeException('Cannot handle a request outside the worker lifecycle.');
+            }
             $this->worker->handle($request, $response);
         });
         $server->on('WorkerStop', function (): void {
-            if (isset($this->worker)) {
-                $this->worker->shutdown();
-            }
+            $this->worker?->shutdown();
+            $this->worker = null;
         });
         $server->start();
     }
@@ -148,16 +138,31 @@ final class SwooleApplicationRunner extends ApplicationRunner
             }
         }
 
+        /** @var Application $application */
+        $application = $container->get(Application::class);
+        /** @var ErrorCatcher $errorCatcher */
+        $errorCatcher = $container->get(ErrorCatcher::class);
+        /** @var StateResetter $stateResetter */
+        $stateResetter = $container->get(StateResetter::class);
+        /** @var ServerRequestFactoryInterface $requestFactory */
+        $requestFactory = $container->get(ServerRequestFactoryInterface::class);
+        /** @var UriFactoryInterface $uriFactory */
+        $uriFactory = $container->get(UriFactoryInterface::class);
+        /** @var UploadedFileFactoryInterface $uploadedFileFactory */
+        $uploadedFileFactory = $container->get(UploadedFileFactoryInterface::class);
+        /** @var StreamFactoryInterface $streamFactory */
+        $streamFactory = $container->get(StreamFactoryInterface::class);
+
         return new Worker(
-            $container->get(Application::class),
-            $container->get(ErrorCatcher::class),
+            $application,
+            $errorCatcher,
             $errorHandler,
-            $container->get(StateResetter::class),
+            $stateResetter,
             new RequestConverter(
-                $container->get(ServerRequestFactoryInterface::class),
-                $container->get(UriFactoryInterface::class),
-                $container->get(UploadedFileFactoryInterface::class),
-                $container->get(StreamFactoryInterface::class),
+                $requestFactory,
+                $uriFactory,
+                $uploadedFileFactory,
+                $streamFactory,
                 $securePorts,
                 (bool) ($server->setting['http_parse_files'] ?? false),
             ),

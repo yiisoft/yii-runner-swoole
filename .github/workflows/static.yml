@@ -4,6 +4,7 @@ on:
   pull_request:
     paths: &paths
       - 'src/**'
+      - 'stubs/**'
       - 'config/**'
       - '.github/workflows/static.yml'
       - 'psalm*.xml'

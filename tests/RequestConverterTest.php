@@ -8,11 +8,9 @@ use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use Swoole\Http\Request;
 use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
-
 use Yiisoft\Yii\Runner\Swoole\Tests\Support\RequestConverterFactory;
 
 use const UPLOAD_ERR_NO_FILE;
-
 use const UPLOAD_ERR_OK;
 
 final class RequestConverterTest extends TestCase
@@ -130,6 +128,22 @@ final class RequestConverterTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->converter->convert($this->request('user@example.test'));
+    }
+
+    public function testNumericHeaderNameIsPreserved(): void
+    {
+        $incoming = Request::create();
+        $incoming->parse("GET / HTTP/1.1\r\nHost: localhost\r\n123: value\r\n\r\n");
+        $request = $this->converter->convert($incoming);
+        self::assertSame('value', $request->getHeaderLine('123'));
+    }
+
+    public function testCookieHeaderIsRebuiltWhenOnlyParsedCookiesRemain(): void
+    {
+        $incoming = $this->request('example.test');
+        $incoming->cookie = ['id' => '1', 'token' => 'a;b c'];
+        $request = $this->converter->convert($incoming);
+        self::assertSame('id=1; token=a%3Bb%20c', $request->getHeaderLine('Cookie'));
     }
 
     public function testFormAndRawBodyAreAvailableTogether(): void

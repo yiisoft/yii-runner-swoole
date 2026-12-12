@@ -23,5 +23,7 @@ jobs:
   composer-dependency-analyser:
     uses: yiisoft/actions/.github/workflows/composer-dependency-analyser.yml@master
     with:
+      extensions: swoole
+      os: '["ubuntu-latest"]'
       php: >-
-        ['8.1', '8.2', '8.3', '8.4', '8.5']
+        ['8.2', '8.3', '8.4', '8.5']

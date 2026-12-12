@@ -2,37 +2,97 @@
     <a href="https://github.com/yiisoft" target="_blank">
         <img src="https://yiisoft.github.io/docs/images/yii_logo.svg" height="100px" alt="Yii">
     </a>
-    <h1 align="center">Yii _____</h1>
+    <h1 align="center">Yii Framework Swoole Runner</h1>
     <br>
 </p>
 
-[![Latest Stable Version](https://poser.pugx.org/yiisoft/_____/v)](https://packagist.org/packages/yiisoft/_____)
-[![Total Downloads](https://poser.pugx.org/yiisoft/_____/downloads)](https://packagist.org/packages/yiisoft/_____)
-[![Build status](https://github.com/yiisoft/_____/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/yiisoft/_____/actions/workflows/build.yml?query=branch%3Amaster)
-[![Code Coverage](https://codecov.io/gh/yiisoft/_____/branch/master/graph/badge.svg)](https://codecov.io/gh/yiisoft/_____)
-[![Mutation testing badge](https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2Fyiisoft%2F_____%2Fmaster)](https://dashboard.stryker-mutator.io/reports/github.com/yiisoft/_____/master)
-[![Static analysis](https://github.com/yiisoft/_____/actions/workflows/static.yml/badge.svg?branch=master)](https://github.com/yiisoft/_____/actions/workflows/static.yml?query=branch%3Amaster)
-[![type-coverage](https://shepherd.dev/github/yiisoft/_____/coverage.svg)](https://shepherd.dev/github/yiisoft/_____)
-[![psalm-level](https://shepherd.dev/github/yiisoft/_____/level.svg)](https://shepherd.dev/github/yiisoft/_____)
+[![Latest Stable Version](https://poser.pugx.org/yiisoft/yii-runner-swoole/v)](https://packagist.org/packages/yiisoft/yii-runner-swoole)
+[![Total Downloads](https://poser.pugx.org/yiisoft/yii-runner-swoole/downloads)](https://packagist.org/packages/yiisoft/yii-runner-swoole)
+[![Build status](https://github.com/yiisoft/yii-runner-swoole/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/yiisoft/yii-runner-swoole/actions/workflows/build.yml?query=branch%3Amaster)
+[![Code Coverage](https://codecov.io/gh/yiisoft/yii-runner-swoole/branch/master/graph/badge.svg)](https://codecov.io/gh/yiisoft/yii-runner-swoole)
+[![Mutation testing badge](https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2Fyiisoft%2Fyii-runner-swoole%2Fmaster)](https://dashboard.stryker-mutator.io/reports/github.com/yiisoft/yii-runner-swoole/master)
+[![Static analysis](https://github.com/yiisoft/yii-runner-swoole/actions/workflows/static.yml/badge.svg?branch=master)](https://github.com/yiisoft/yii-runner-swoole/actions/workflows/static.yml?query=branch%3Amaster)
+[![type-coverage](https://shepherd.dev/github/yiisoft/yii-runner-swoole/coverage.svg)](https://shepherd.dev/github/yiisoft/yii-runner-swoole)
+[![psalm-level](https://shepherd.dev/github/yiisoft/yii-runner-swoole/level.svg)](https://shepherd.dev/github/yiisoft/yii-runner-swoole)
 
-The package ...
+Run a Yii HTTP application with [Swoole](https://github.com/swoole/swoole-src). Each worker boots Yii once,
+handles requests sequentially, and resets stateful services between requests.
 
 ## Requirements
 
-- PHP 8.1 or higher.
+- PHP 8.2–8.5 CLI with the native Swoole 6 extension (`ext-swoole`). OpenSwoole is unsupported.
+- A Yii HTTP application with PSR-17 factories for server requests, URIs, streams, and uploaded files.
 
 ## Installation
 
-The package could be installed with [Composer](https://getcomposer.org):
+Install Swoole, enable it for CLI PHP, and verify that PHP loads it.
 
 ```shell
-composer require yiisoft/_____
+pecl install swoole
+php --ri swoole
 ```
 
-## General usage
+Until the first release, add the GitHub repository to your application and install the development branch.
+
+```shell
+composer config repositories.yii-runner-swoole vcs https://github.com/yiisoft/yii-runner-swoole
+composer require yiisoft/yii-runner-swoole:dev-master
+```
+
+## Usage
+
+In a Yii application that uses `App\Environment`, create `server.php` in the project root.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use App\Environment;
+use Yiisoft\Yii\Runner\Swoole\SwooleApplicationRunner;
+
+require_once __DIR__ . '/src/bootstrap.php';
+
+$runner = new SwooleApplicationRunner(
+    rootPath: __DIR__,
+    debug: Environment::appDebug(),
+    checkEvents: Environment::appDebug(),
+    environment: Environment::appEnv(),
+    host: '127.0.0.1',
+    port: 9501,
+    settings: [
+        'worker_num' => 4,
+        'max_request' => 10000,
+    ],
+);
+$runner->run();
+```
+
+Run `php server.php` and open [the application](http://127.0.0.1:9501/). Stop the server with Ctrl+C.
+
+The runner listens on `127.0.0.1` port `9501` by default. To accept connections from outside a container,
+set `host` to `0.0.0.0` and publish the port. The `settings` array passes options to `Swoole\Http\Server::set()`.
+The example starts four workers and asks Swoole to recycle each after about 10,000 requests.
+
+## Worker lifecycle
+
+The runner uses the standard Yii web configuration groups. After Swoole forks a worker, the runner builds
+the container, runs bootstrap callbacks, optionally checks event configuration, and starts the application.
+Open database connections in the worker to avoid sharing sockets across processes.
+
+The runner converts incoming requests to PSR-7, sets the `applicationStartTime` attribute, and routes application
+errors through Yii's `ErrorCatcher`. If conversion fails, the worker sends a generic HTTP 500 response.
+After each request the runner calls `Application::afterEmit()` and resets services through `StateResetter`.
+It calls `Application::shutdown()` when the worker stops.
+
+Register a `reset` callback in the DI definition of each service that stores request data. The runner requires
+`yiisoft/di` 1.5 or later so the resetter includes services first created during a request. Close native sessions
+before the next request. The runner disables coroutine request handling and rejects `enable_coroutine: true`
+because overlapping requests would share the same container. Increase `worker_num` for more concurrency.
 
 ## Documentation
 
+- [Using Yii with Swoole](https://github.com/yiisoft/docs/blob/master/src/guide/tutorial/using-yii-with-swoole.md)
 - [Internals](docs/internals.md)
 
 If you need help or have a question, the [Yii Forum](https://forum.yiiframework.com/c/yii-3-0/63) is a good place
@@ -40,7 +100,7 @@ for that. You may also check out other [Yii Community Resources](https://www.yii
 
 ## License
 
-The Yii _____ is free software. It is released under the terms of the BSD License.
+The Yii Framework Swoole Runner is free software. It is released under the terms of the BSD License.
 Please see [`LICENSE`](./LICENSE.md) for more information.
 
 Maintained by [Yii Software](https://www.yiiframework.com/).

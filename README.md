@@ -115,6 +115,7 @@ To change that size, pass `emitter: new SwooleEmitter(chunkSize: 131_072)` to th
 Swoole handles transfer encoding and content length. The emitter preserves an explicit content length for
 HEAD and 304 responses where allowed. If the first read fails, the worker sends a generic HTTP 500 response.
 If a later read fails, the emitter closes the connection so clients can detect an incomplete response.
+When conversion, error rendering, or emission throws, the runner passes `null` to `Application::afterEmit()`.
 
 ## Documentation
 

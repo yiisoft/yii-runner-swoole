@@ -195,6 +195,27 @@ final class WorkerTest extends TestCase
         self::assertSame(1, $this->resets);
     }
 
+    public function testFailedBodyDoesNotReportSuccessToAfterEmit(): void
+    {
+        $body = (new StreamFactory())->createStreamFromFile('/dev/null', 'w');
+        $this->middleware->method('process')->willReturn(new Response(200, [], $body));
+        $afterEmit = null;
+        $this->events->method('dispatch')->willReturnCallback(
+            static function (object $event) use (&$afterEmit): object {
+                if ($event instanceof AfterEmit) {
+                    $afterEmit = $event;
+                }
+                return $event;
+            },
+        );
+        $this->outgoing->expects(self::once())->method('status')->with(500);
+        $this->outgoing->expects(self::once())->method('end')->with('Internal Server Error');
+        $this->worker()->handle($this->request(), $this->outgoing);
+        self::assertInstanceOf(AfterEmit::class, $afterEmit);
+        self::assertNull($afterEmit->response);
+        self::assertSame(1, $this->resets);
+    }
+
     public function testFailedEmissionIsNotRetried(): void
     {
         $this->middleware->method('process')->willReturn(new Response());

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Yiisoft\Yii\Runner\Swoole\Tests\Integration;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -58,6 +59,29 @@ final class NativeServerTest extends TestCase
     {
         [, $body] = $this->request('GET /path?x=1');
         self::assertSame('https://example.test:8443/path?x=1', $body);
+    }
+
+    public static function bodylessResponses(): iterable
+    {
+        yield ['GET /empty', 204];
+        yield ['GET /cached', 304];
+        yield ['HEAD /path', 200];
+    }
+
+    #[DataProvider('bodylessResponses')]
+    public function testBodylessResponsesHaveNoImplicitLength(string $target, int $status): void
+    {
+        [$headers, $body] = $this->request($target);
+        self::assertStringStartsWith("HTTP/1.1 $status ", $headers);
+        self::assertStringNotContainsStringIgnoringCase('Content-Length:', $headers);
+        self::assertSame('', $body);
+    }
+
+    public function testHeadPreservesExplicitLength(): void
+    {
+        [$headers, $body] = $this->request('HEAD /known');
+        self::assertStringContainsStringIgnoringCase('Content-Length: 5', $headers);
+        self::assertSame('', $body);
     }
 
     public function testServerControlsResponseFraming(): void

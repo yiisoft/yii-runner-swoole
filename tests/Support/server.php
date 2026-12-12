@@ -34,6 +34,9 @@ $middleware = new class implements MiddlewareInterface {
     {
         $streams = new StreamFactory();
         return match ($request->getUri()->getPath()) {
+            '/empty' => new Response(204),
+            '/cached' => new Response(304),
+            '/known' => new Response(200, ['Content-Length' => '5'], $streams->createStream('Hello')),
             '/framing' => new Response(200, ['Transfer-Encoding' => 'chunked'], $streams->createStream('Hello')),
             '/large' => new Response(
                 200,

@@ -41,6 +41,7 @@ final class SwooleEmitterTest extends TestCase
     public function testBodylessStatus(int $status): void
     {
         $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::once())->method('status')->with($status);
         $outgoing->expects(self::never())->method('write');
         $outgoing->expects(self::once())->method('end')->with(null);
         $response = new Response($status, [], (new StreamFactory())->createStream('Ignored'));
@@ -49,32 +50,50 @@ final class SwooleEmitterTest extends TestCase
 
     public static function framing(): iterable
     {
-        yield 'GET' => [200, false, false];
-        yield 'HEAD' => [200, true, true];
-        yield 'no content' => [204, true, false];
-        yield 'not modified' => [304, false, true];
+        yield 'GET' => [200, false, null];
+        yield 'HEAD' => [200, true, '4'];
+        yield 'informational' => [199, false, ''];
+        yield 'reset content' => [205, false, null];
+        yield 'no content' => [204, true, ''];
+        yield 'not modified' => [304, false, '4'];
     }
 
     #[DataProvider('framing')]
-    public function testFramingHeaders(int $status, bool $isHead, bool $keepLength): void
+    public function testFramingHeaders(int $status, bool $isHead, ?string $length): void
     {
         $outgoing = $this->createMock(SwooleResponse::class);
-        $outgoing->expects($keepLength ? self::once() : self::never())
-            ->method('header')->with('content-Length', ['4']);
+        $outgoing->expects($length !== null ? self::once() : self::never())
+            ->method('header')->with('Content-Length', $length);
         $response = new Response($status, ['content-Length' => '4', 'TRANSFER-ENCODING' => 'chunked']);
         (new SwooleEmitter())->emit($outgoing, $response, $isHead);
     }
 
     public function testUnreadableBodyFailsBeforeSendingHeaders(): void
     {
-        $body = $this->createStub(StreamInterface::class);
+        $body = $this->createMock(StreamInterface::class);
         $body->method('isReadable')->willReturn(false);
+        $body->expects(self::never())->method('read');
+        $body->expects(self::never())->method('getContents');
         $outgoing = $this->createMock(SwooleResponse::class);
         $outgoing->expects(self::never())->method('header');
         $outgoing->expects(self::once())->method('status')->with(500);
         $outgoing->expects(self::once())->method('end')->with('Internal Server Error');
         $this->expectException(RuntimeException::class);
         (new SwooleEmitter())->emit($outgoing, new Response(200, ['X-Success' => 'yes'], $body));
+    }
+
+    public function testEmptyReadBeforeEofDoesNotCompleteResponse(): void
+    {
+        $body = $this->createStub(StreamInterface::class);
+        $body->method('isReadable')->willReturn(true);
+        $body->method('getSize')->willReturn(null);
+        $body->method('eof')->willReturn(false);
+        $body->method('read')->willReturn('');
+        $outgoing = $this->createMock(SwooleResponse::class);
+        $outgoing->expects(self::once())->method('status')->with(500);
+        $outgoing->expects(self::once())->method('end')->with('Internal Server Error');
+        $this->expectException(RuntimeException::class);
+        (new SwooleEmitter())->emit($outgoing, new Response(200, [], $body));
     }
 
     public function testReadFailureAfterFirstChunkClosesConnection(): void

@@ -52,9 +52,11 @@ final readonly class Worker
             }
             $this->emitter->emit($outgoing, $response, $request->getMethod() === 'HEAD');
         } catch (Throwable $throwable) {
+            $emissionStarted = $response !== null;
+            $response = null;
             $this->errorHandler->handle($throwable);
             // Conversion or error rendering failed before emission began.
-            if ($response === null) {
+            if (!$emissionStarted) {
                 $outgoing->status(500);
                 $outgoing->end($incoming->server['request_method'] === 'HEAD' ? '' : 'Internal Server Error');
             }

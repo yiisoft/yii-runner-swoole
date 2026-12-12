@@ -35,7 +35,12 @@ final readonly class SwooleEmitter
         $status = $response->getStatusCode();
         $bodyless = $status < 200 || in_array($status, [204, 205, 304], true);
         if ($isHead || $bodyless) {
-            $this->sendHeaders($outgoing, $response, $status === 304 || !$bodyless);
+            $this->sendHeaders($outgoing, $response);
+            // Empty values suppress Swoole's automatic Content-Length: 0.
+            if ($status !== 205) {
+                $length = $status === 304 || !$bodyless ? $response->getHeaderLine('Content-Length') : '';
+                $outgoing->header('Content-Length', $length);
+            }
             $outgoing->end();
             return;
         }
@@ -50,7 +55,7 @@ final readonly class SwooleEmitter
             throw $throwable;
         }
 
-        $this->sendHeaders($outgoing, $response, false);
+        $this->sendHeaders($outgoing, $response);
         if (!$streaming) {
             $outgoing->end($chunk);
             return;
@@ -71,7 +76,7 @@ final readonly class SwooleEmitter
         $outgoing->end();
     }
 
-    private function sendHeaders(Response $outgoing, ResponseInterface $response, bool $keepLength): void
+    private function sendHeaders(Response $outgoing, ResponseInterface $response): void
     {
         $reason = $response->getReasonPhrase();
         if (strpbrk($reason, "\r\n\0") !== false) {
@@ -81,7 +86,7 @@ final readonly class SwooleEmitter
         foreach ($response->getHeaders() as $name => $values) {
             // Swoole selects framing based on whether we call end() or write().
             $header = strtolower($name);
-            if ($header === 'transfer-encoding' || ($header === 'content-length' && !$keepLength)) {
+            if ($header === 'transfer-encoding' || $header === 'content-length') {
                 continue;
             }
             /** @psalm-suppress InvalidArgument Swoole 6 accepts an array of header values. */
@@ -107,6 +112,13 @@ final readonly class SwooleEmitter
 
     private function readChunk(StreamInterface $body): string
     {
-        return $body->eof() ? '' : $body->read($this->chunkSize);
+        if ($body->eof()) {
+            return '';
+        }
+        $chunk = $body->read($this->chunkSize);
+        if ($chunk === '' && !$body->eof()) {
+            throw new RuntimeException('Response body stopped producing data before EOF.');
+        }
+        return $chunk;
     }
 }

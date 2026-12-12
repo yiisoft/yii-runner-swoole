@@ -97,8 +97,11 @@ because overlapping requests would share the same container. Increase `worker_nu
 ## HTTP conversion
 
 The request URI uses the client’s `Host` header, including its port. If the header is absent, the runner uses
-the listening address and port. Uploaded files are available as PSR-7 streams. Move files you need to keep
-before the request ends, while Swoole’s temporary files still exist.
+the listening address and port. Requests on a TLS listener use HTTPS. Behind a reverse proxy, configure
+trusted proxy middleware to interpret forwarded headers.
+
+Uploaded files are available as PSR-7 streams. Nested fields retain their names and indexes with either value of
+`http_parse_files`. Move files you need to keep before the request ends, while Swoole’s temporary files still exist.
 
 Swoole normally parses cookies and removes the original `Cookie` header. The runner reconstructs the missing
 header from the parsed parameters with percent encoding. Its spelling can differ from the original header.
@@ -109,10 +112,16 @@ and statuses that disallow a body. For streams larger than 1 MiB or of unknown s
 To change that size, pass `emitter: new SwooleEmitter(chunkSize: 131_072)` to the runner. Import
 `Yiisoft\Yii\Runner\Swoole\SwooleEmitter` first.
 
+Swoole handles transfer encoding and content length. The emitter preserves an explicit content length for
+HEAD and 304 responses where allowed. If the first read fails, the worker sends a generic HTTP 500 response.
+If a later read fails, the emitter closes the connection so clients can detect an incomplete response.
+
 ## Documentation
 
 - [Using Yii with Swoole](https://github.com/yiisoft/docs/blob/master/src/guide/tutorial/using-yii-with-swoole.md)
 - [Internals](docs/internals.md)
+- [Running tests](docs/internals.md#unit-testing)
+- [Contributing](.github/CONTRIBUTING.md)
 
 If you need help or have a question, the [Yii Forum](https://forum.yiiframework.com/c/yii-3-0/63) is a good place
 for that. You may also check out other [Yii Community Resources](https://www.yiiframework.com/community).

@@ -14,7 +14,10 @@ use Psr\Http\Message\UriFactoryInterface;
 use Swoole\Http\Request;
 
 use function array_change_key_case;
+use function array_map;
 use function http_build_query;
+use function in_array;
+use function is_array;
 use function is_int;
 use function str_contains;
 use function strpbrk;
@@ -25,15 +28,20 @@ use const PHP_QUERY_RFC3986;
 use const UPLOAD_ERR_OK;
 
 /**
+ * Builds PSR-7 requests from Swoole request data and listener settings.
+ *
  * @internal
  */
 final readonly class RequestConverter
 {
+    /** @param list<int> $securePorts */
     public function __construct(
         private ServerRequestFactoryInterface $requestFactory,
         private UriFactoryInterface $uriFactory,
         private UploadedFileFactoryInterface $uploadedFileFactory,
         private StreamFactoryInterface $streamFactory,
+        private array $securePorts,
+        private bool $parseFiles,
     ) {}
 
     public function convert(Request $incoming): ServerRequestInterface
@@ -47,6 +55,9 @@ final readonly class RequestConverter
         $server = $incoming->server;
         /** @var array<string, string> $headers */
         $headers = $incoming->header ?? [];
+        if (isset($server['server_port']) && in_array($server['server_port'], $this->securePorts, true)) {
+            $server['https'] = 'on';
+        }
         $scheme = isset($server['https']) && $server['https'] !== 'off' ? 'https' : 'http';
         $authority = $headers['host'] ?? null;
         if ($authority === null) {
@@ -92,6 +103,15 @@ final readonly class RequestConverter
     {
         $uploads = [];
         foreach ($files as $key => $file) {
+            // With http_parse_files, Swoole groups nested uploads by attribute like PHP's $_FILES.
+            if ($this->parseFiles && is_array($file['error'] ?? null)) {
+                $records = [];
+                foreach ($file['error'] as $index => $error) {
+                    $records[$index] = array_map(static fn(array $column): mixed => $column[$index], $file);
+                }
+                $uploads[$key] = $this->convertFiles($records);
+                continue;
+            }
             if (!is_int($file['error'] ?? null)) {
                 $uploads[$key] = $this->convertFiles($file);
                 continue;

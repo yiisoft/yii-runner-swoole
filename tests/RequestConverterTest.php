@@ -4,16 +4,15 @@ declare(strict_types=1);
 
 namespace Yiisoft\Yii\Runner\Swoole\Tests;
 
-use HttpSoft\Message\ServerRequestFactory;
-use HttpSoft\Message\StreamFactory;
-use HttpSoft\Message\UploadedFileFactory;
-use HttpSoft\Message\UriFactory;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use Swoole\Http\Request;
 use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
 
+use Yiisoft\Yii\Runner\Swoole\Tests\Support\RequestConverterFactory;
+
 use const UPLOAD_ERR_NO_FILE;
+
 use const UPLOAD_ERR_OK;
 
 final class RequestConverterTest extends TestCase
@@ -22,12 +21,7 @@ final class RequestConverterTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->converter = new RequestConverter(
-            new ServerRequestFactory(),
-            new UriFactory(),
-            new UploadedFileFactory(),
-            new StreamFactory(),
-        );
+        $this->converter = RequestConverterFactory::create();
     }
 
     public function testHostTakesPrecedenceOverListenerAddress(): void
@@ -54,6 +48,39 @@ final class RequestConverterTest extends TestCase
         $incoming->server['https'] = 'on';
         $request = $this->converter->convert($incoming);
         self::assertSame('https://[::1]:8443/a%20b?q=x%2By', (string) $request->getUri());
+    }
+
+    public function testListenerSchemeIgnoresClientHeaders(): void
+    {
+        $converter = RequestConverterFactory::create(securePorts: [9443]);
+        $incoming = $this->request('example.test:9443');
+        $incoming->header['x-forwarded-proto'] = 'https';
+        self::assertSame('http', $converter->convert($incoming)->getUri()->getScheme());
+
+        $incoming->server['server_port'] = 9443;
+        $incoming->header['x-forwarded-proto'] = 'http';
+        $request = $converter->convert($incoming);
+        self::assertSame('https', $request->getUri()->getScheme());
+        self::assertSame('on', $request->getServerParams()['HTTPS']);
+    }
+
+    public function testPhpStyleUploadsPreserveIndexesAndErrors(): void
+    {
+        $incoming = $this->request('example.test');
+        $incoming->files = [
+            'docs' => [
+                'name' => ['page' => [2 => 'page.txt', 5 => '']],
+                'type' => ['page' => [2 => 'text/plain', 5 => '']],
+                'tmp_name' => ['page' => [2 => __FILE__, 5 => '']],
+                'size' => ['page' => [2 => filesize(__FILE__), 5 => 0]],
+                'error' => ['page' => [2 => UPLOAD_ERR_OK, 5 => UPLOAD_ERR_NO_FILE]],
+            ],
+            'other' => ['tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0, 'name' => '', 'type' => ''],
+        ];
+        $files = RequestConverterFactory::create(parseFiles: true)->convert($incoming)->getUploadedFiles();
+        self::assertSame(['docs', 'other'], array_keys($files));
+        self::assertSame('page.txt', $files['docs']['page'][2]->getClientFilename());
+        self::assertSame(UPLOAD_ERR_NO_FILE, $files['docs']['page'][5]->getError());
     }
 
     public function testMissingHostFallsBackToListener(): void

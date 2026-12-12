@@ -47,11 +47,13 @@
         "yiisoft/yii-runner": "^2.2"
     },
     "require-dev": {
+        "ext-openssl": "*",
         "friendsofphp/php-cs-fixer": "^3.93",
         "httpsoft/http-message": "^1.1.6",
         "infection/infection": "^0.29.8 || ^0.35.8",
         "phpunit/phpunit": "^10.5.63",
         "psr/event-dispatcher": "^1.0",
+        "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "rector/rector": "^2.4.2",
         "shipmonk/composer-dependency-analyser": "^1.8.4",

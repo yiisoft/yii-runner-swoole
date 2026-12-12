@@ -2,7 +2,9 @@
 
 ## Unit testing
 
-The package is tested with [PHPUnit](https://phpunit.de/). To run tests:
+The [PHPUnit](https://phpunit.de/) suite starts a native Swoole server on a temporary loopback port.
+It requires PHP OpenSSL, Swoole with TLS support, and an enabled `proc_open()` function.
+Run the suite from the package root.
 
 ```shell
 ./vendor/bin/phpunit

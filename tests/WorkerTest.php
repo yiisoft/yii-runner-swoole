@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Yiisoft\Yii\Runner\Swoole\Tests;
 
 use HttpSoft\Message\Response;
-use HttpSoft\Message\ServerRequestFactory;
 use HttpSoft\Message\StreamFactory;
-use HttpSoft\Message\UploadedFileFactory;
 use HttpSoft\Message\UriFactory;
 use InvalidArgumentException;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -33,10 +31,11 @@ use Yiisoft\Yii\Http\Application;
 use Yiisoft\Yii\Http\Event\AfterEmit;
 use Yiisoft\Yii\Http\Event\ApplicationShutdown;
 use Yiisoft\Yii\Http\Event\ApplicationStartup;
-use Yiisoft\Yii\Runner\Swoole\Internal\RequestConverter;
 use Yiisoft\Yii\Runner\Swoole\Internal\Worker;
 use Yiisoft\Yii\Runner\Swoole\SwooleApplicationRunner;
 use stdClass;
+
+use Yiisoft\Yii\Runner\Swoole\Tests\Support\RequestConverterFactory;
 
 final class WorkerTest extends TestCase
 {
@@ -169,6 +168,15 @@ final class WorkerTest extends TestCase
         self::assertSame(1, $this->resets);
     }
 
+    public function testHeadConversionFailureOmitsErrorBody(): void
+    {
+        $factory = $this->createStub(UriFactoryInterface::class);
+        $factory->method('createUri')->willThrowException(new RuntimeException());
+        $this->outgoing->expects(self::once())->method('status')->with(500);
+        $this->outgoing->expects(self::once())->method('end')->with('');
+        $this->worker($factory)->handle($this->request('HEAD'), $this->outgoing);
+    }
+
     public function testHeadOmitsBody(): void
     {
         $body = (new StreamFactory())->createStream('Content');
@@ -260,12 +268,7 @@ final class WorkerTest extends TestCase
             new StateResetter($container, [function (): void {
                 $this->resets++;
             }]),
-            new RequestConverter(
-                new ServerRequestFactory(),
-                $uriFactory,
-                new UploadedFileFactory(),
-                new StreamFactory(),
-            ),
+            RequestConverterFactory::create($uriFactory),
         );
     }
 }

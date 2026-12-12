@@ -105,9 +105,9 @@ final class SwooleApplicationRunner extends ApplicationRunner
             ? new Server($this->host, $this->port, SWOOLE_PROCESS)
             : ($this->serverFactory)($this->host, $this->port);
         $server->set(['enable_coroutine' => false] + $this->settings);
-        $server->on('WorkerStart', function (): void {
+        $server->on('WorkerStart', function (Server $server): void {
             // Build services after the fork so workers do not share database connections.
-            $this->worker = $this->createWorker();
+            $this->worker = $this->createWorker($server);
             $this->worker->start();
         });
         $server->on('Request', function (Request $request, Response $response): void {
@@ -121,7 +121,7 @@ final class SwooleApplicationRunner extends ApplicationRunner
         $server->start();
     }
 
-    private function createWorker(): Worker
+    private function createWorker(Server $server): Worker
     {
         $temporary = $this->temporaryErrorHandler ?? new ErrorHandler(new NullLogger(), new PlainTextRenderer());
         $this->registerErrorHandler($temporary);
@@ -133,6 +133,13 @@ final class SwooleApplicationRunner extends ApplicationRunner
         $this->runBootstrap();
         $this->checkEvents();
 
+        $securePorts = [];
+        foreach ($server->ports ?? [] as $listener) {
+            if ($listener->ssl) {
+                $securePorts[] = $listener->port;
+            }
+        }
+
         return new Worker(
             $container->get(Application::class),
             $container->get(ErrorCatcher::class),
@@ -143,6 +150,8 @@ final class SwooleApplicationRunner extends ApplicationRunner
                 $container->get(UriFactoryInterface::class),
                 $container->get(UploadedFileFactoryInterface::class),
                 $container->get(StreamFactoryInterface::class),
+                $securePorts,
+                (bool) ($server->setting['http_parse_files'] ?? false),
             ),
             $this->emitter,
         );

@@ -18,6 +18,8 @@ use function gc_collect_cycles;
 use function microtime;
 
 /**
+ * Runs the Yii application lifecycle and resets shared state after each request.
+ *
  * @internal
  */
 final readonly class Worker
@@ -54,7 +56,7 @@ final readonly class Worker
             // Conversion or error rendering failed before emission began.
             if ($response === null) {
                 $outgoing->status(500);
-                $outgoing->end('Internal Server Error');
+                $outgoing->end($incoming->server['request_method'] === 'HEAD' ? '' : 'Internal Server Error');
             }
         } finally {
             try {

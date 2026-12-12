@@ -10,9 +10,12 @@ use HttpSoft\Message\StreamFactory;
 use HttpSoft\Message\UploadedFileFactory;
 use HttpSoft\Message\UriFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\TestCase;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Http\Message\ServerRequestFactoryInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\UploadedFileFactoryInterface;
 use Psr\Http\Message\UriFactoryInterface;
@@ -39,13 +42,17 @@ use Yiisoft\Yii\Http\Event\ApplicationStartup;
 use Yiisoft\Yii\Http\Event\BeforeRequest;
 use Yiisoft\Yii\Runner\Swoole\SwooleApplicationRunner;
 
-use function ini_get;
-
 use const E_USER_WARNING;
 use const E_ALL;
+use const UPLOAD_ERR_NO_FILE;
 
 final class SwooleApplicationRunnerTest extends TestCase
 {
+    private array $events = [];
+    private array $groups = [];
+    private ServerRequestInterface $received;
+    private mixed $bootstrapHandler;
+
     public function testCommonParametersMergeRecursively(): void
     {
         $runner = new SwooleApplicationRunner(__DIR__ . '/Support', configMergePlanFile: 'plan.php');
@@ -61,32 +68,108 @@ final class SwooleApplicationRunnerTest extends TestCase
     public static function workerModes(): iterable
     {
         yield 'default' => [false];
-        yield 'debug with event checks' => [true];
+        yield 'enabled' => [true];
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testWorkerLifecycle(): void
+    {
+        $callbacks = $this->runServer();
+        $request = Request::create();
+        $request->parse("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        $response = $this->createMock(SwooleResponse::class);
+        $response->expects(self::once())->method('status')->with(201);
+        $callbacks['Request']($request, $response);
+        $callbacks['WorkerStop']();
+
+        self::assertSame([
+            'server',
+            'bootstrap',
+            ApplicationStartup::class,
+            BeforeRequest::class,
+            AfterRequest::class,
+            AfterEmit::class,
+            ApplicationShutdown::class,
+        ], $this->events);
     }
 
     #[DataProvider('workerModes')]
-    public function testWorkerLifecycle(bool $debug): void
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testEventChecks(bool $debug): void
     {
-        $events = [];
+        $this->runServer($debug);
+        self::assertSame($debug ? ['bootstrap-web', 'events-web'] : ['bootstrap-web'], $this->groups);
+    }
+
+    #[DataProvider('workerModes')]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testWorkerErrorHandlers(bool $debug): void
+    {
+        error_reporting(E_ALL);
+        $temporary = new ErrorHandler(new NullLogger(), new PlainTextRenderer());
+        $handler = new ErrorHandler(new NullLogger(), new PlainTextRenderer());
+        $this->runServer($debug, $temporary, $handler);
+        self::assertErrorHandlerIsRegistered();
+        self::assertFalse(($this->bootstrapHandler)(E_USER_WARNING, 'After bootstrap', __FILE__, __LINE__));
+        $error = new RuntimeException('secret');
+        self::assertSame($debug, str_contains((string) $handler->handle($error), 'secret'));
+        self::assertSame($debug, str_contains((string) $temporary->handle($error), 'secret'));
+    }
+
+    #[DataProvider('workerModes')]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testListenerAndUploadSettings(bool $enabled): void
+    {
+        $callbacks = $this->runServer(settings: $enabled ? ['http_parse_files' => true] : []);
+        $request = Request::create();
+        $request->parse("POST / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        $request->server['server_port'] = $enabled ? 9443 : 9501;
+        $file = ['tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0, 'name' => '', 'type' => ''];
+        $request->files = [
+            'docs' => $enabled
+                ? array_map(static fn(mixed $value): array => ['error' => $value], $file)
+                : ['error' => $file],
+        ];
+        $callbacks['Request']($request, $this->createStub(SwooleResponse::class));
+
+        self::assertSame($enabled ? 'https' : 'http', $this->received->getUri()->getScheme());
+        self::assertSame(UPLOAD_ERR_NO_FILE, $this->received->getUploadedFiles()['docs']['error']->getError());
+    }
+
+    private function runServer(
+        bool $debug = false,
+        ?ErrorHandler $temporary = null,
+        ?ErrorHandler $errorHandler = null,
+        array $settings = [],
+    ): array {
         $dispatcher = $this->createStub(EventDispatcherInterface::class);
-        $dispatcher->method('dispatch')->willReturnCallback(static function (object $event) use (&$events): object {
-            $events[] = $event::class;
+        $dispatcher->method('dispatch')->willReturnCallback(function (object $event): object {
+            $this->events[] = $event::class;
             return $event;
         });
         $middleware = $this->createStub(MiddlewareInterface::class);
-        $middleware->method('process')->willReturn(new Response(201));
+        $middleware->method('process')->willReturnCallback(function (ServerRequestInterface $request): Response {
+            $this->received = $request;
+            return new Response(201);
+        });
         $middlewares = new MiddlewareDispatcher(new MiddlewareFactory(new Container()));
         $application = new Application(
             $middlewares->withMiddlewares([static fn() => $middleware]),
             $dispatcher,
         );
-        $temporary = new ErrorHandler(new NullLogger(), new PlainTextRenderer());
-        $errorHandler = new ErrorHandler(new NullLogger(), new PlainTextRenderer());
         $container = new Container(ContainerConfig::create()->withDefinitions([
             Application::class => $application,
-            ErrorHandler::class => static function () use ($errorHandler): ErrorHandler {
-                self::assertErrorHandlerIsRegistered();
-                return $errorHandler;
+            ErrorHandler::class => function () use ($errorHandler): ErrorHandler {
+                if ($errorHandler !== null) {
+                    self::assertErrorHandlerIsRegistered();
+                    $this->bootstrapHandler = set_error_handler(static fn(): bool => false);
+                    restore_error_handler();
+                }
+                return $errorHandler ?? new ErrorHandler(new NullLogger(), new PlainTextRenderer());
             },
             ThrowableResponseFactoryInterface::class => $this->createStub(ThrowableResponseFactoryInterface::class),
             ServerRequestFactoryInterface::class => new ServerRequestFactory(),
@@ -95,16 +178,20 @@ final class SwooleApplicationRunnerTest extends TestCase
             StreamFactoryInterface::class => new StreamFactory(),
         ]));
         $config = $this->createMock(ConfigInterface::class);
-        $groups = [];
-        $config->method('has')->willReturnCallback(static function (string $group) use (&$groups): bool {
-            $groups[] = $group;
+        $config->method('has')->willReturnCallback(function (string $group): bool {
+            $this->groups[] = $group;
             return $group === 'bootstrap-web';
         });
-        $config->method('get')->willReturn([static function () use (&$events): void {
-            $events[] = 'bootstrap';
+        $config->method('get')->willReturn([function (): void {
+            $this->events[] = 'bootstrap';
         }]);
 
         $server = $this->createMock(Server::class);
+        $server->setting = $settings;
+        $server->ports = [
+            (object) ['port' => 9501, 'ssl' => false],
+            (object) ['port' => 9443, 'ssl' => true],
+        ];
         $server->expects(self::once())->method('set')->with(['enable_coroutine' => false, 'worker_num' => 2]);
         $callbacks = [];
         $server->method('on')->willReturnCallback(
@@ -113,14 +200,15 @@ final class SwooleApplicationRunnerTest extends TestCase
                 return true;
             },
         );
-        $server->expects(self::once())->method('start')->willReturnCallback(static function () use (&$events): bool {
-            $events[] = 'server';
+        $server->expects(self::once())->method('start')->willReturnCallback(function (): bool {
+            $this->events[] = 'server';
             return true;
         });
-        $options = $debug ? ['debug' => true, 'checkEvents' => true, 'temporaryErrorHandler' => $temporary] : [];
+        $options = $debug ? ['debug' => true, 'checkEvents' => true] : [];
         $runner = new SwooleApplicationRunner(
             __DIR__,
             ...$options,
+            temporaryErrorHandler: $temporary,
             settings: ['worker_num' => 2],
             serverFactory: static function (string $host, int $port) use ($server): Server {
                 self::assertSame('127.0.0.1', $host);
@@ -130,43 +218,8 @@ final class SwooleApplicationRunnerTest extends TestCase
         );
         $runner->withConfig($config)->withContainer($container)->run();
 
-        $request = Request::create();
-        $request->parse("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-        $response = $this->createMock(SwooleResponse::class);
-        $response->expects(self::once())->method('status')->with(201);
-        $displayErrors = ini_get('display_errors');
-        $reporting = error_reporting(E_ALL);
-        try {
-            $callbacks['WorkerStart']();
-            self::assertSame($debug ? ['bootstrap-web', 'events-web'] : ['bootstrap-web'], $groups);
-            self::assertErrorHandlerIsRegistered();
-            $callbacks['Request']($request, $response);
-            $callbacks['WorkerStop']();
-            $error = new RuntimeException('secret');
-            self::assertSame($debug, str_contains((string) $errorHandler->handle($error), 'secret'));
-            self::assertSame($debug, str_contains((string) $temporary->handle($error), 'secret'));
-        } finally {
-            $errorHandler->unregister();
-            restore_error_handler();
-            restore_exception_handler();
-            $temporaryHandler = set_error_handler(static fn(): bool => false);
-            restore_error_handler();
-            restore_error_handler();
-            restore_exception_handler();
-            ini_set('display_errors', $displayErrors);
-            error_reporting($reporting);
-        }
-
-        self::assertFalse($temporaryHandler(E_USER_WARNING, 'After shutdown', __FILE__, __LINE__));
-        self::assertSame([
-            'server',
-            'bootstrap',
-            ApplicationStartup::class,
-            BeforeRequest::class,
-            AfterRequest::class,
-            AfterEmit::class,
-            ApplicationShutdown::class,
-        ], $events);
+        $callbacks['WorkerStart']($server);
+        return $callbacks;
     }
 
     private static function assertErrorHandlerIsRegistered(): void

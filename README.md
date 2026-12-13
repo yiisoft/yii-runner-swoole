@@ -64,6 +64,9 @@ $runner = new SwooleApplicationRunner(
     host: '127.0.0.1',
     port: 9501,
     settings: [
+        'enable_static_handler' => true,
+        'document_root' => __DIR__ . '/public',
+        'static_handler_locations' => ['/assets/', '/favicon.ico', '/favicon.svg', '/robots.txt'],
         'worker_num' => 4,
         'max_request' => 10000,
     ],
@@ -76,6 +79,15 @@ Run `php server.php` and open [the application](http://127.0.0.1:9501/). Stop th
 The runner listens on `127.0.0.1` port `9501` by default. To accept connections from outside a container,
 set `host` to `0.0.0.0` and publish the port. The `settings` array passes options to `Swoole\Http\Server::set()`.
 The example starts four workers and asks Swoole to recycle each after about 10,000 requests.
+
+The [Yii application template](https://github.com/yiisoft/app) publishes stylesheets under `public/assets/`.
+The example lets Swoole serve requests for `/assets/`, the favicons, and `robots.txt` directly from `public/`.
+Without a static file handler, Yii routes requests for published files and can return an HTML 404 page
+instead of CSS.
+
+Adjust `static_handler_locations` to match your public files. Keep PHP scripts such as `index.php` outside
+these locations. If a reverse proxy serves all static files, omit `enable_static_handler`, `document_root`,
+and `static_handler_locations`.
 
 To customize server creation, pass a `serverFactory` closure that accepts the host and port and returns a new
 `Swoole\Http\Server`. The runner applies `settings`, registers its worker and request callbacks, and starts the server.
